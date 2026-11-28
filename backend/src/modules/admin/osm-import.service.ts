@@ -88,7 +88,11 @@ export class OsmImportService {
             // some mirrors also reject requests that don't send one.
             'User-Agent': 'Trimly/1.0 (barber-marketplace admin tool)',
           },
-          timeout: 30_000,
+          // The free Overpass instance queues requests under load — a fully
+          // connected request can sit waiting well past the query's own
+          // internal [timeout:25] before a reply even starts arriving. Give
+          // it real room rather than a tight client-side cutoff.
+          timeout: 90_000,
         },
         (res) => {
           phase = `receiving response (HTTP ${res.statusCode})`;
@@ -114,7 +118,7 @@ export class OsmImportService {
         socket.once('connect', () => (phase = `TCP connected, TLS handshake (${elapsed()})`));
         socket.once('secureConnect', () => (phase = `TLS done, request sent, waiting for reply (${elapsed()})`));
       });
-      req.on('timeout', () => req.destroy(new Error(`Overpass request timed out after 30s — stuck at: ${phase}`)));
+      req.on('timeout', () => req.destroy(new Error(`Overpass request timed out after 90s — stuck at: ${phase}`)));
       req.on('error', (err: NodeJS.ErrnoException) => {
         reject(new Error(`${err.code ?? err.name ?? 'Error'} at [${phase}, ${elapsed()}]: ${err.message}`));
       });
