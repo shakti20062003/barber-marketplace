@@ -1,9 +1,11 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
 import { AdminService } from './admin.service.js';
+import { OsmImportService } from './osm-import.service.js';
+import { osmImportSchema, type OsmImportDto } from './dto/osm-import.dto.js';
 import {
   createCategorySchema,
   createCitySchema,
@@ -16,7 +18,10 @@ import {
 @Controller('admin')
 @Roles('ADMIN')
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly osmImport: OsmImportService,
+  ) {}
 
   @Get('stats')
   stats() {
@@ -74,5 +79,17 @@ export class AdminController {
   @Get('reviews/flagged')
   flaggedReviews() {
     return this.admin.flaggedReviews();
+  }
+
+  /** Pulls salon listings from OpenStreetMap for a city/area as unclaimed, non-bookable cards. */
+  @Post('osm-import')
+  runOsmImport(@Body(new ZodValidationPipe(osmImportSchema)) dto: OsmImportDto) {
+    return this.osmImport.importForCity(dto);
+  }
+
+  /** Scoped to unclaimed listings only — see AdminService.deleteUnclaimedBusiness. */
+  @Delete('businesses/:id')
+  deleteUnclaimed(@Param('id') id: string) {
+    return this.admin.deleteUnclaimedBusiness(id);
   }
 }

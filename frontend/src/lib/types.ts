@@ -54,6 +54,8 @@ export interface BusinessCard {
   todayHours: TodayHours | null;
   achievements: AchievementBadge[];
   trustBadges: string[];
+  /** false = pulled in from OpenStreetMap, no owner has registered it yet — not bookable. */
+  claimed: boolean;
 }
 
 export interface SearchResponse {
@@ -154,6 +156,16 @@ export interface BusinessDetail {
   staff: Staff[];
   reviews: Review[];
   hasHomeService: boolean;
+  /** false = pulled in from OpenStreetMap, no owner has registered it yet — not bookable. */
+  claimed: boolean;
+}
+
+/** Result of an admin-triggered OpenStreetMap import — POST /admin/osm-import. */
+export interface OsmImportResult {
+  found: number;
+  created: number;
+  updated: number;
+  skipped: number;
 }
 
 /** Customer's saved home-visit address — GET/POST /addresses. */
@@ -253,6 +265,7 @@ export interface PendingBusiness {
   media: { id: string; url: string }[];
   services: { id: string; name: string; price: number }[];
   staff: { id: string; name: string }[];
+  claimed: boolean;
 }
 
 export interface AdminStats {

@@ -7,6 +7,57 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-28 (8) — Unclaimed OSM listings: free salon-data import, no booking until claimed
+
+Founder ask: "we dont have much data of the saloons can we pull salons from
+google fro a location... just will show the data that available and user
+wont be able to book that untill the salon registers." Google Places API
+is a paid, billing-account-required service, which conflicts with this
+project's "no paid services until the founder says so" rule — presented
+the tradeoff against OpenStreetMap's free Overpass API (no billing, same
+service the app already uses for its map embeds); founder picked OSM.
+
+Shipped: `Business` gained `claimed`/`source`/`externalId` columns
+(migration `20261128175633_add_business_claimed_source`, additive with
+defaults — every existing business is unaffected, `claimed: true,
+source: "SELF"`). A new admin-triggered importer
+(`backend/src/modules/admin/osm-import.service.ts`, `POST /admin/osm-import`
+— picks a city + center point + radius from the Admin console, reusing the
+existing geolocation/maps-link-paste pattern) queries the free Overpass API
+for `shop=hairdresser`/`shop=beauty` nodes/ways in the box, dedupes against
+businesses already in our DB (by `externalId` for safe re-import, and by
+150m+name-similarity to avoid double-listing an already-registered salon),
+and inserts new ones as `claimed: false`, pointed at a lazily-created
+system "Unclaimed listing" owner account. Deliberately **admin-triggered,
+not live per customer search** — Overpass is a shared free public service,
+and this avoids external-API latency/etiquette concerns on the search path.
+
+These show in search/salon-detail exactly like any other `VERIFIED` salon
+(no change needed to the existing search/detail visibility filters) but
+with a muted "Unclaimed" badge instead of Open/Closed, "Not yet on Trimly"
+instead of a price, a "hasn't joined Trimly yet" banner + "Register it"
+link on the salon page, and a hard block screen on `/book` (no empty
+booking form). Admin can delete a bad import (`DELETE /admin/businesses/:id`,
+hard-guarded to `claimed: false` only — can never remove a real salon).
+
+No "claim my existing listing" merge flow this round (noted as a known gap
+— a real registration where an unclaimed listing already exists produces
+two cards until an admin deletes the stale one).
+
+Verified: real browser pass end to end (import panel → unclaimed badge in
+search → banner on salon page → hard block on `/book` → admin delete, with
+the reject-a-claimed-salon guard also tested). The actual live call to the
+public Overpass endpoint could **not** be verified from this sandbox (no
+outbound internet access at all here, confirmed against several unrelated
+hosts too) — verified the full pipeline instead against a local mock server
+standing in for Overpass, covering every logic branch (node vs. way
+coordinates, no-name skip, proximity+name dedup, externalId-based
+re-import). The real endpoint needs a first real check once deployed (or
+on a dev machine with normal internet) before relying on it. `npm run test`/
+`lint`/`build` clean on both sides; all test data cleaned up.
+
+---
+
 ## 2026-11-28 (7) — Salon booking no longer picks a specific barber; home-visit UX/location fixes
 
 Founder feedback after trying the shipped home-service feature: (1) "no one

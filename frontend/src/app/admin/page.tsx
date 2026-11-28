@@ -5,11 +5,17 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { clearSession, getStoredUser, getToken } from '@/lib/auth-client';
-import type { AdminStats, CurrentUser, PendingBusiness } from '@/lib/types';
+import type { AdminStats, CurrentUser, OsmImportResult, PendingBusiness } from '@/lib/types';
+import { coordsFromMapsLink } from '@/lib/location';
 import AdminStyles from '@/components/AdminStyles';
 import AccountLinks from '@/components/AccountLinks';
 
 type View = 'PENDING' | 'VERIFIED' | 'REJECTED' | 'CUSTOMERS' | 'OWNERS' | 'BOOKINGS' | 'STYLES';
+
+interface City {
+  id: string;
+  name: string;
+}
 
 interface AdminBusiness extends PendingBusiness {
   verificationStatus: 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -64,19 +70,29 @@ function BusinessCard({
   business,
   busy,
   onDecide,
+  onDelete,
 }: {
   business: AdminBusiness;
   busy: boolean;
   onDecide: (decision: 'VERIFIED' | 'REJECTED', reason?: string) => void;
+  onDelete: () => void;
 }) {
   const [open, setOpen] = useState(business.verificationStatus === 'PENDING');
   const [reason, setReason] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
     <div className="rounded-xl border border-slate-700 bg-slate-800/60">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full items-start justify-between gap-3 p-4 text-left">
         <div className="min-w-0">
-          <p className="font-semibold text-slate-50">{business.name}</p>
+          <p className="font-semibold text-slate-50">
+            {business.name}
+            {!business.claimed && (
+              <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-400">
+                Unclaimed · OSM
+              </span>
+            )}
+          </p>
           <p className="text-sm text-slate-400">
             {business.category} · {business.city.name}
           </p>
@@ -160,6 +176,36 @@ function BusinessCard({
               </button>
             )}
           </div>
+
+          {!business.claimed && (
+            <div className="mt-2">
+              {confirmDelete ? (
+                <div className="flex gap-2">
+                  <button
+                    onClick={onDelete}
+                    disabled={busy}
+                    className="flex-1 rounded-lg bg-red-600/90 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    onClick={() => setConfirmDelete(false)}
+                    className="flex-1 rounded-lg border border-slate-600 py-2 text-sm font-medium text-slate-300 hover:bg-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={busy}
+                  className="w-full rounded-lg border border-red-500/40 py-2 text-sm font-medium text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  Delete unclaimed listing
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -191,6 +237,129 @@ function UserRow({ user, kind }: { user: AdminUser; kind: 'CUSTOMERS' | 'OWNERS'
   );
 }
 
+function OsmImportPanel({ cities, onImported }: { cities: City[]; onImported: () => void }) {
+  const [cityId, setCityId] = useState('');
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
+  const [radiusKm, setRadiusKm] = useState('5');
+  const [mapsLink, setMapsLink] = useState('');
+  const [locationMsg, setLocationMsg] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<OsmImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run() {
+    const token = getToken();
+    if (!token || !cityId || !lat || !lng) return;
+    setRunning(true);
+    setError(null);
+    setResult(null);
+    try {
+      const res = await apiFetch<OsmImportResult>('/admin/osm-import', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ cityId, lat: Number(lat), lng: Number(lng), radiusKm: Number(radiusKm) || 5 }),
+      });
+      setResult(res);
+      onImported();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Import failed');
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-xl border border-slate-700 bg-slate-800/60 p-4">
+      <p className="text-sm font-semibold text-slate-100">Import salons from OpenStreetMap</p>
+      <p className="mt-0.5 text-xs text-slate-400">
+        Adds unclaimed, non-bookable listings for a city/area — free, no owner required.
+      </p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <select
+          value={cityId}
+          onChange={(e) => setCityId(e.target.value)}
+          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+        >
+          <option value="">Select city</option>
+          {cities.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <input
+          value={radiusKm}
+          onChange={(e) => setRadiusKm(e.target.value)}
+          placeholder="Radius (km)"
+          inputMode="numeric"
+          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          setLocationMsg('Finding location…');
+          navigator.geolocation?.getCurrentPosition(
+            (pos) => {
+              setLat(pos.coords.latitude.toFixed(6));
+              setLng(pos.coords.longitude.toFixed(6));
+              setLocationMsg(`Got it (accurate to ~${Math.round(pos.coords.accuracy)} m).`);
+            },
+            () => setLocationMsg('Could not get location. Paste a Google Maps link below.'),
+            { enableHighAccuracy: true, timeout: 15000 },
+          );
+        }}
+        className="mt-2 w-full rounded-lg bg-indigo-500/20 py-2 text-sm font-semibold text-indigo-300 hover:bg-indigo-500/30"
+      >
+        📍 Use my current location
+      </button>
+      <div className="mt-2 flex gap-2">
+        <input
+          value={mapsLink}
+          onChange={(e) => setMapsLink(e.target.value)}
+          placeholder="…or paste a Google Maps link"
+          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            const c = coordsFromMapsLink(mapsLink);
+            if (!c) {
+              setLocationMsg('Could not read a location from that link.');
+              return;
+            }
+            setLat(c.lat.toFixed(6));
+            setLng(c.lng.toFixed(6));
+            setLocationMsg('Location read from the link.');
+          }}
+          disabled={!mapsLink.trim()}
+          className="shrink-0 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-300 disabled:opacity-50"
+        >
+          Use
+        </button>
+      </div>
+      <p className="mt-1.5 text-xs text-slate-500">
+        {lat && lng ? `Center: ${lat}, ${lng}` : 'Set a center point before importing.'}
+      </p>
+      {locationMsg && <p className="text-xs text-slate-500">{locationMsg}</p>}
+      {error && <p className="mt-1 text-sm text-red-400">{error}</p>}
+      {result && (
+        <p className="mt-1 text-sm text-emerald-400">
+          Found {result.found} · added {result.created} · updated {result.updated} · skipped {result.skipped}
+        </p>
+      )}
+      <button
+        onClick={run}
+        disabled={running || !cityId || !lat || !lng}
+        className="mt-3 w-full rounded-lg bg-indigo-500 py-2 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-50"
+      >
+        {running ? 'Importing…' : 'Import from OpenStreetMap'}
+      </button>
+    </div>
+  );
+}
+
 export default function AdminPage() {
   const router = useRouter();
   const [user, setUser] = useState<CurrentUser | null>(null);
@@ -202,6 +371,7 @@ export default function AdminPage() {
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cities, setCities] = useState<City[]>([]);
 
   function loadView(token: string, v: View) {
     setError(null);
@@ -239,6 +409,7 @@ export default function AdminPage() {
     setUser(stored);
     reloadStats(token);
     loadView(token, 'PENDING');
+    apiFetch<City[]>('/cities').then(setCities).catch(() => setCities([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -265,6 +436,22 @@ export default function AdminPage() {
       loadView(token, view);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not record decision');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteUnclaimed(businessId: string) {
+    const token = getToken();
+    if (!token) return;
+    setBusyId(businessId);
+    setError(null);
+    try {
+      await apiFetch(`/admin/businesses/${businessId}`, { method: 'DELETE', token });
+      reloadStats(token);
+      loadView(token, view);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete this listing');
     } finally {
       setBusyId(null);
     }
@@ -351,6 +538,18 @@ export default function AdminPage() {
           />
         </div>
 
+        {isBusinessView && (
+          <OsmImportPanel
+            cities={cities}
+            onImported={() => {
+              const token = getToken();
+              if (!token) return;
+              reloadStats(token);
+              loadView(token, view);
+            }}
+          />
+        )}
+
         <div className="mt-3">
           {list === null && <p className="text-sm text-slate-500">Loading…</p>}
 
@@ -364,6 +563,7 @@ export default function AdminPage() {
                     business={b}
                     busy={busyId === b.id}
                     onDecide={(decision, reason) => decide(b.id, decision, reason)}
+                    onDelete={() => deleteUnclaimed(b.id)}
                   />
                 ))}
             </div>

@@ -29,10 +29,10 @@ export default function BusinessCard({ business }: { business: BusinessCardType 
         )}
         <span
           className={`absolute bottom-1 left-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-white ${
-            business.openNow ? 'bg-emerald-600' : 'bg-neutral-500'
+            business.claimed === false ? 'bg-neutral-500' : business.openNow ? 'bg-emerald-600' : 'bg-neutral-500'
           }`}
         >
-          {openLabel(business)}
+          {business.claimed === false ? 'Unclaimed' : openLabel(business)}
         </span>
       </div>
       <div className="flex min-w-0 flex-1 flex-col justify-between">
@@ -71,7 +71,11 @@ export default function BusinessCard({ business }: { business: BusinessCardType 
           <span className="text-muted">{business.distanceKm} km</span>
         </div>
         <p className="mt-1 text-sm font-semibold text-foreground">
-          {business.startingPrice != null ? `From ₹${business.startingPrice}` : 'See services'}
+          {business.claimed === false
+            ? 'Not yet on Trimly'
+            : business.startingPrice != null
+              ? `From ₹${business.startingPrice}`
+              : 'See services'}
         </p>
       </div>
     </Link>

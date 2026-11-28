@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getToken } from '@/lib/auth-client';
@@ -189,6 +190,23 @@ export default function BookPage() {
         >
           Back to home
         </button>
+      </div>
+    );
+  }
+
+  if (business && !business.claimed) {
+    return (
+      <div className="mx-auto w-full max-w-md px-4 py-10 text-center">
+        <h1 className="text-lg font-bold">This salon hasn&apos;t joined Trimly yet</h1>
+        <p className="mt-2 text-sm text-muted">
+          We found it on OpenStreetMap, but it can&apos;t be booked until the owner registers.
+        </p>
+        <Link
+          href="/owner"
+          className="mt-4 inline-block rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground"
+        >
+          Register your salon
+        </Link>
       </div>
     );
   }

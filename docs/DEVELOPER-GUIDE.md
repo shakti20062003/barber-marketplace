@@ -715,6 +715,8 @@ Frontend conventions:
 | `GET /admin/stats` | admin | Tile counts |
 | `GET /admin/businesses?status=PENDING\|VERIFIED\|REJECTED` | admin | Salons by status |
 | `POST /admin/businesses/:id/verify` | admin | `{decision:'VERIFIED'\|'REJECTED', reason?}` |
+| `POST /admin/osm-import` | admin | `{cityId, lat, lng, radiusKm?}` → `{found, created, updated, skipped}` — pulls unclaimed salon listings from OpenStreetMap for that area (added 2026-11-28, see CLAUDE.md "Unclaimed OSM listings") |
+| `DELETE /admin/businesses/:id` | admin | Deletes a business — only when `claimed: false`, otherwise 403 (added 2026-11-28, cleanup for bad OSM imports) |
 | `GET /admin/users?role=CUSTOMER\|OWNER` · `GET /admin/bookings` | admin | Lists (latest 200) |
 | `POST /admin/cities` · `POST /admin/categories` · `GET /admin/reviews/flagged` | admin | Catalog / moderation |
 | `GET /push/public-key` | 🔓 | VAPID public key for subscribing |
@@ -730,7 +732,7 @@ Frontend conventions:
 |---|---|---|
 | `users` | `role`, `phone` (unique), `phoneVerified`, `email` (unique), `googleSub` (unique), `avatarUrl` | Role fixed at first sign-up; one Google account / one phone per user |
 | `customer_profiles` | `reliabilityScore`, `noShowCountRolling`, `requiresPrepayment` | |
-| `businesses` | `workingHours` (JSON), `lat`, `lng`, `address`, `verificationStatus`, `lastBookingCutoffMinutes`, `cancellationPolicy` | Only `VERIFIED` is public |
+| `businesses` | `workingHours` (JSON), `lat`, `lng`, `address`, `verificationStatus`, `lastBookingCutoffMinutes`, `cancellationPolicy`, `claimed`, `source` (`SELF`\|`OSM`), `externalId` | Only `VERIFIED` is public; `claimed: false` = unclaimed OSM import, not bookable (added 2026-11-28) |
 | `services` | `price`, `durationMinutes`, `imageUrl`, `active` | |
 | `staff` / `staff_availability` / `staff_availability_overrides` | weekly windows, per-date overrides, `phone` (unique), `userId` (unique), `engagedUntil` | No windows means salon hours; `phone`/`userId`/`engagedUntil` power barber login + "busy until" (§7.2) |
 | `addresses` | `userId`, `label`, `lat`, `lng`, `formattedAddress` | Customer's saved home-visit addresses; referenced by `bookings.addressId` |

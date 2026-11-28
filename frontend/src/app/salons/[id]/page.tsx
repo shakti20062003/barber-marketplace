@@ -98,6 +98,20 @@ export default async function Page(props: PageProps<'/salons/[id]'>) {
           </a>
         </div>
 
+        {!business.claimed && (
+          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <p className="font-semibold">This salon hasn&apos;t joined Trimly yet</p>
+            <p className="mt-0.5 text-amber-800">
+              We found this listing on OpenStreetMap so you can see it exists, but it can&apos;t be booked here
+              yet. Are you the owner?{' '}
+              <Link href="/owner" className="font-medium underline">
+                Register it on Trimly
+              </Link>
+              .
+            </p>
+          </div>
+        )}
+
         {business.achievements.length > 0 && (
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
             {business.achievements.map((a) => (
@@ -227,13 +241,23 @@ export default async function Page(props: PageProps<'/salons/[id]'>) {
         </section>
       </div>
 
-      {cheapest && (
+      {cheapest && business.claimed && (
         <div className="pb-safe fixed inset-x-0 bottom-16 z-30 border-t border-border bg-surface/95 p-3 backdrop-blur sm:hidden">
           <Link
             href={`/salons/${business.id}/book?serviceId=${cheapest.id}`}
             className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
           >
             Book now — from ₹{cheapest.price}
+          </Link>
+        </div>
+      )}
+      {!business.claimed && (
+        <div className="pb-safe fixed inset-x-0 bottom-16 z-30 border-t border-border bg-surface/95 p-3 backdrop-blur sm:hidden">
+          <Link
+            href="/owner"
+            className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
+          >
+            Register this salon on Trimly
           </Link>
         </div>
       )}

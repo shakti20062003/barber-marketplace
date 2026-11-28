@@ -112,6 +112,7 @@ export class BusinessesService {
             }),
           ),
           trustBadges: b.trustBadges.map((t) => t.badgeType),
+          claimed: b.claimed,
           score,
         };
       })

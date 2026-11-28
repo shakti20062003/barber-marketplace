@@ -228,6 +228,15 @@ model Business {
   // Null falls back to the platform default applied in application code.
   cancellationPolicy  Json?
   createdAt           DateTime           @default(now())
+  // Unclaimed listings (source: "OSM") are pulled in from OpenStreetMap so
+  // customers can see a salon exists before its owner has registered; they
+  // stay `verificationStatus: VERIFIED` (so they use the existing search/
+  // detail visibility gates unchanged) but `claimed: false` blocks booking
+  // and swaps the UI badge/CTA. Self-registered businesses always default
+  // to claimed: true, source: "SELF".
+  claimed             Boolean            @default(true)
+  source              String             @default("SELF")
+  externalId          String?            @unique
 
   owner        User                   @relation("BusinessOwner", fields: [ownerUserId], references: [id])
   city         City                   @relation(fields: [cityId], references: [id])

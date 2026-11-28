@@ -552,6 +552,69 @@ actually resolves through the workspace symlink.
   already has an account ignores whatever role the login form sends
   (role is only read at first-account-creation), so the normal `/login`
   page logs an admin in fine once that phone exists in the DB.
+- **Unclaimed OSM listings** (added 2026-11-28): founder wanted more salon
+  coverage than the handful of real registrations; Google Places was the
+  obvious option but is a paid, billing-account API (conflicts with "no
+  paid services until the founder says so") — OpenStreetMap's free Overpass
+  API was picked instead (founder's explicit choice over Google, after the
+  cost/ToS tradeoff was presented). `Business` gained three columns:
+  `claimed Boolean @default(true)`, `source String @default("SELF")`,
+  `externalId String? @unique` — all additive, every existing business is
+  unaffected. An admin-triggered importer
+  (`backend/src/modules/admin/osm-import.service.ts`, `POST /admin/osm-import`,
+  admin picks a city + center point/radius the same way an owner sets a
+  salon's location) queries Overpass for `shop=hairdresser`/`shop=beauty`
+  nodes/ways in the box and inserts unmatched ones as `claimed: false`,
+  `source: 'OSM'`, pointed at a lazily-created system "Unclaimed listing"
+  owner (`unclaimed-listings@trimly.internal`) — never a real `User`.
+  Deliberately **admin-triggered, not live per customer search**: Overpass
+  is a shared free public service, and hitting it on every search would add
+  external latency/etiquette concerns to the hot path. Dedup: by
+  `externalId` (safe re-import — re-running an import just refreshes
+  name/lat/lng), and by 150m-proximity + case-insensitive name match against
+  *any* existing business (claimed or not), so a salon that's already
+  properly listed never gets a duplicate unclaimed card.
+  - **Reuses the existing `verificationStatus: 'VERIFIED'` visibility gate**
+    instead of a new enum value — imported listings show up in
+    `candidateBusinesses()`/`findById()` with zero changes to either's
+    hardcoded `VERIFIED` filter. `claimed: false` is the only thing that
+    changes customer-facing behavior: `BusinessCard.tsx` shows a muted
+    "Unclaimed" badge instead of Open/Closed and "Not yet on Trimly"
+    instead of a price; `salons/[id]/page.tsx` shows a "hasn't joined Trimly
+    yet" banner + a sticky "Register this salon" CTA (mobile); and
+    `salons/[id]/book/page.tsx` hard-blocks with a "Register your salon"
+    screen instead of ever rendering an empty booking form.
+  - Hours are unknown for an OSM import (parsing OSM's `opening_hours`
+    mini-language is out of scope) — stored as closed every day
+    (`ALL_DAYS_CLOSED` in `osm-import.service.ts`) so the app never shows a
+    false "Open now". Category always defaults to `'Unisex'` (OSM tags
+    don't indicate gender focus). No phone/photos are imported (not
+    actionable — these listings aren't bookable or callable anyway).
+  - **No "claim my existing listing" merge flow** — out of scope for this
+    round (the literal ask was display + a booking block, not a merge). If
+    a real owner registers where an unclaimed listing already exists, both
+    show until an admin deletes the stale one.
+  - Admin cleanup: `DELETE /admin/businesses/:id`
+    (`AdminService.deleteUnclaimedBusiness`) is hard-guarded to
+    `claimed: false` only (`ForbiddenException` otherwise) — this route can
+    never remove a real salon. Admin console shows an "Unclaimed · OSM" tag
+    and a confirm-inline "Delete unclaimed listing" button (no
+    `window.confirm()`, same reason as the staff soft-delete UI) on these
+    cards, plus the new "Import salons from OpenStreetMap" panel above the
+    business list (city select + the same geolocation/maps-link pattern
+    used elsewhere + radius, `OsmImportPanel` in `admin/page.tsx`).
+  - **No HTTP client dependency added** — uses Node's global `fetch`
+    (`OVERPASS_API_URL` env override, defaults to the public
+    `overpass-api.de` instance), consistent with this repo's pattern of
+    avoiding `axios`/`web-push`/etc.
+  - **Verification gap**: this dev sandbox has no outbound internet access
+    at all (confirmed against several unrelated hosts, not just Overpass),
+    so the live call to the real public Overpass endpoint has **not** been
+    verified — only the full pipeline logic (node vs. way coordinate
+    extraction, no-name skip, proximity+name dedup, externalId-based
+    re-import) against a local mock server standing in for it. Do a real
+    import once this is deployed (or on a machine with normal internet)
+    before relying on it in production.
 
 ## Frontend conventions
 

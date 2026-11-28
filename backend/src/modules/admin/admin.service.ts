@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { CreateCategoryDto, CreateCityDto, VerifyBusinessDto } from './dto/verify-business.dto.js';
 
@@ -122,6 +122,21 @@ export class AdminService {
     ]);
 
     return updated;
+  }
+
+  /**
+   * Cleanup for a bad OpenStreetMap import — scoped to `claimed: false`
+   * only, so this route can never remove a real salon that has services,
+   * staff, bookings or reviews attached.
+   */
+  async deleteUnclaimedBusiness(businessId: string) {
+    const business = await this.prisma.business.findUnique({ where: { id: businessId } });
+    if (!business) throw new NotFoundException('Business not found');
+    if (business.claimed) {
+      throw new ForbiddenException('Only unclaimed listings can be deleted this way');
+    }
+    await this.prisma.business.delete({ where: { id: businessId } });
+    return { deleted: true };
   }
 
   createCity(dto: CreateCityDto) {
