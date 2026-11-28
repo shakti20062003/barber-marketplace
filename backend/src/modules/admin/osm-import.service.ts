@@ -73,7 +73,17 @@ export class OsmImportService {
       }
       json = (await res.json()) as { elements?: OverpassElement[] };
     } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
+      // Node/undici wraps the real network failure in `.cause` and leaves
+      // `err.message` as the unhelpful literal "fetch failed" — walk the
+      // chain so the admin sees e.g. "getaddrinfo ENOTFOUND overpass-api.de"
+      // instead.
+      const parts: string[] = [];
+      let cur: unknown = err;
+      for (let i = 0; i < 5 && cur instanceof Error; i++) {
+        parts.push(cur.message);
+        cur = (cur as { cause?: unknown }).cause;
+      }
+      const detail = parts.length > 0 ? parts.join(' <- ') : String(err);
       this.logger.error('OpenStreetMap import failed', err instanceof Error ? err.stack : err);
       // Admin-only route — safe to surface the real reason so a non-technical
       // founder can report it back without digging through server logs.
