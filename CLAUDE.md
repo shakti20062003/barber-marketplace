@@ -629,6 +629,16 @@ actually resolves through the workspace symlink.
     radius. If this endpoint stops working again for admins on certain
     networks, try mobile data / a different network before suspecting the
     code — this has already been the actual cause once.
+  - **Intermittent even once connectivity isn't the problem**: a later
+    attempt (still on mobile data, same working network) connected fine
+    (TLS done in under a second) but then got no reply at all, timing out
+    even after the client timeout was raised from 30s to 90s
+    (`postOverpass`'s `timeout` option). The free Overpass instance queues
+    and rate-limits anonymous traffic under load — this looks like that,
+    not a new bug, since the exact same endpoint had already worked once.
+    Founder's call: **parked as-is (2026-11-29)** rather than chasing
+    further — retry later (or try the `OVERPASS_API_URL` mirror override)
+    if more listings are wanted; no further code changes pending on this.
 
 ## Frontend conventions
 
