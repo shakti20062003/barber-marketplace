@@ -45,11 +45,12 @@ availability, explicit-staffId booking rejected until verified, verify
 endpoint flips it and immediately unlocks booking, link-self auto-verifies
 and rejects a second attempt, barber-OTP login still works and doesn't
 block on the new push. Pre-existing seeded staff confirmed backfilled as
-verified. `tsc`/lint/build clean both sides. **Not done this round:** a
-browser click-through of the new `/owner/manage/verify/[staffId]` page UI
-itself (session hit its usage limit) — the photo-upload + consent form
-flow is implemented per the same patterns as the rest of Manage but hasn't
-been clicked through in a real browser yet.
+verified. `tsc`/lint/build clean both sides. Followed up with a real
+browser pass: added a staff member (showed "Pending verification" +
+"Verify now" banner), completed the `/owner/manage/verify/[staffId]` photo
+upload + consent flow, confirmed the row flipped to "✓ Verified" with no
+console errors, and confirmed Ravi Kumar (pre-existing seeded staff) shows
+"✓ Verified" from the backfill with no action needed.
 
 ## 2026-11-28 (4) — Founder bug reports after trying Phase 2 for real
 
