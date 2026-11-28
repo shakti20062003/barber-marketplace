@@ -390,8 +390,56 @@ actually resolves through the workspace symlink.
   ID verification (founder decision): the owner's booking push names the
   barber and the confirmed address for home-visit bookings
   (`bookings.service.ts`'s `alertOwner()`). No new booking status, no
-  travel-fee calc (`travelFeeBase`/`travelFeePerKm` stay unused), no
-  payment changes.
+  payment changes beyond the travel-fee addition below. (At this point
+  `HomeServiceArea` had no owner-facing way to create one at all — see the
+  next bullet, which both fixes that and adds the travel-fee calc this
+  bullet originally deferred.)
+- **Home service: real enable switch, discovery page, fare breakdown**
+  (added 2026-11-28): the bullet above shipped the booking-side plumbing,
+  but **no endpoint ever let an owner create a `HomeServiceArea` row** —
+  `hasHomeService` could never become true for any salon, so the home-visit
+  toggle on the booking page was unreachable dead code (a real founder-
+  reported bug: home-visit booking looked identical to a normal booking,
+  with no address prompt). Fixed with `PUT`/`DELETE
+  /owner/businesses/:id/home-service-area` (`BusinessesService.setHomeServiceArea`/
+  `removeHomeServiceArea`, upserting/deleting the one `HomeServiceArea` row
+  per business, `cityId` taken from the business itself) and a Manage →
+  "Home visits" section (`HomeServiceSection` in `owner/manage/page.tsx`,
+  same local-dirty-draft pattern as `BookingHoursSection`) where the owner
+  sets a call-out fee + per-km fee. `radiusKm`/polygon remain unenforced, as
+  already decided — only the fee is new.
+  - **Discovery page**: `/home-service` (`frontend/src/app/home-service/page.tsx`,
+    copied from `/search`'s structure) lists only salons with
+    `hasHomeService: true`, reusing `GET /search/businesses?homeService=true`
+    — that filter already existed server-side and just had no caller. Linked
+    from a banner on the home page, right after the Featured grid.
+  - **Fare breakdown, Uber/Rapido-style**: `GET /businesses/:id/home-service-quote?addressId=`
+    (not `@Public()` — needs the caller's identity to confirm the address is
+    theirs) returns `{ distanceKm, travelFeeBase, travelFeePerKm, travelFee }`
+    via `common/geo/travel-fee.ts`'s `computeTravelFee` (haversine distance ×
+    `travelFeePerKm`, plus `travelFeeBase`, rounded to the nearest rupee).
+    The booking page (`salons/[id]/book/page.tsx`) calls this live once both
+    "Home visit" and an address are selected, shows a Service/Travel
+    fee/Total card, and keeps the Confirm button's own total in sync with it.
+    `bookings.service.ts`'s `create()` **re-runs the identical calc
+    server-side** (never trusts a client-supplied fee) and adds it to
+    `Payment.amount`, storing it separately on the new nullable
+    `Booking.travelFeeAmount` column (migration
+    `20261128215315_add_booking_travel_fee`, no backfill needed — null just
+    means "not a home visit"). `findForCustomer()`/`GET /bookings/me` had no
+    `serviceLocationType`/`address` fields at all before this (a real gap vs.
+    the owner's own booking-history endpoint) — both are now returned
+    alongside `travelFeeAmount`, and `/account` and `/owner/bookings` both
+    show the fee as a line item.
+  - **Gotcha this surfaced**: a service's `price` comes back from the API as
+    a **string**, not a number (Prisma Decimal → JSON), despite the
+    frontend's `Service.price: number` type claiming otherwise. Template-
+    literal display (`₹${service.price}`) never caught this anywhere in the
+    codebase; doing arithmetic on it for the first time
+    (`service.price + travelFee`) silently string-concatenated instead of
+    adding, caught only by actually looking at the rendered page, not by
+    `tsc`/lint/build. **Wrap any money field from the API in `Number(...)`
+    before arithmetic, regardless of what its TS type says.**
 - **Owner booking history** (added 2026-11-28): `GET
   /owner/businesses/:id/bookings?page=&limit=` (`BookingsService.findForOwner()`)
   returns every booking for that salon, any status, oldest included,

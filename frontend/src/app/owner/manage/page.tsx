@@ -96,6 +96,87 @@ function BookingHoursSection({
   );
 }
 
+function HomeServiceSection({
+  business,
+  busy,
+  onSave,
+  onDisable,
+}: {
+  business: OwnerBusinessDetail;
+  busy: boolean;
+  onSave: (fields: { travelFeeBase: number; travelFeePerKm: number }) => Promise<void>;
+  onDisable: () => Promise<void>;
+}) {
+  const [enabled, setEnabled] = useState(business.homeServiceArea != null);
+  const [travelFeeBase, setTravelFeeBase] = useState(String(business.homeServiceArea?.travelFeeBase ?? 0));
+  const [travelFeePerKm, setTravelFeePerKm] = useState(String(business.homeServiceArea?.travelFeePerKm ?? 0));
+  const [saved, setSaved] = useState(false);
+
+  const dirty =
+    enabled !== (business.homeServiceArea != null) ||
+    (enabled &&
+      (Number(travelFeeBase) !== (business.homeServiceArea?.travelFeeBase ?? 0) ||
+        Number(travelFeePerKm) !== (business.homeServiceArea?.travelFeePerKm ?? 0)));
+
+  return (
+    <Section title="Home visits">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+          className="accent-[var(--brand)]"
+        />
+        Offers home visits at customers&apos; homes
+      </label>
+      {enabled && (
+        <>
+          <p className="text-xs text-muted">
+            Shown to customers as a fare before they confirm a home-visit booking, like a ride app. Then mark which
+            staff below can do home visits (the checkbox on each staff row).
+          </p>
+          <div className="flex gap-3">
+            <label className="flex-1 text-sm">
+              Call-out fee (₹)
+              <input
+                type="text"
+                inputMode="numeric"
+                value={travelFeeBase}
+                onChange={(e) => setTravelFeeBase(e.target.value.replace(/[^0-9]/g, ''))}
+                className="mt-1 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5"
+              />
+            </label>
+            <label className="flex-1 text-sm">
+              Per-km fee (₹/km)
+              <input
+                type="text"
+                inputMode="numeric"
+                value={travelFeePerKm}
+                onChange={(e) => setTravelFeePerKm(e.target.value.replace(/[^0-9]/g, ''))}
+                className="mt-1 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5"
+              />
+            </label>
+          </div>
+        </>
+      )}
+      <button
+        onClick={async () => {
+          if (enabled) {
+            await onSave({ travelFeeBase: Number(travelFeeBase) || 0, travelFeePerKm: Number(travelFeePerKm) || 0 });
+          } else {
+            await onDisable();
+          }
+          setSaved(true);
+        }}
+        disabled={busy || !dirty}
+        className="w-full rounded-xl bg-brand py-2.5 text-sm font-semibold text-brand-foreground disabled:opacity-50"
+      >
+        {saved && !dirty ? 'Saved ✓' : 'Save'}
+      </button>
+    </Section>
+  );
+}
+
 function ServiceRow({ service, onPhoto, busy }: { service: Service; onPhoto: (url: string | null) => void; busy: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +344,8 @@ export default function OwnerManagePage() {
     | 'staffPhone'
     | 'staffEdit'
     | 'staffActive'
-    | 'staffLinkSelf';
+    | 'staffLinkSelf'
+    | 'homeService';
   const [busy, setBusy] = useState<BusyAction | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [location, setLocation] = useState<{ lat: string; lng: string; address: string }>({ lat: '', lng: '', address: '' });
@@ -644,6 +726,38 @@ export default function OwnerManagePage() {
     }
   }
 
+  async function saveHomeServiceArea(fields: { travelFeeBase: number; travelFeePerKm: number }) {
+    if (!token || !business) return;
+    setBusy('homeService');
+    setError(null);
+    try {
+      await apiFetch(`/owner/businesses/${business.id}/home-service-area`, {
+        method: 'PUT',
+        token,
+        body: JSON.stringify(fields),
+      });
+      reload(business.id, token);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not save home visit settings');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function disableHomeService() {
+    if (!token || !business) return;
+    setBusy('homeService');
+    setError(null);
+    try {
+      await apiFetch(`/owner/businesses/${business.id}/home-service-area`, { method: 'DELETE', token });
+      reload(business.id, token);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not turn off home visits');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function removePhoto(mediaId: string) {
     if (!token || !business) return;
     setBusy('photos');
@@ -790,6 +904,14 @@ export default function OwnerManagePage() {
       </Section>
 
       <BookingHoursSection key={String(business.lastBookingCutoffMinutes)} business={business} busy={busy === 'cutoff'} onSave={saveCutoff} />
+
+      <HomeServiceSection
+        key={business.homeServiceArea ? `${business.homeServiceArea.travelFeeBase}-${business.homeServiceArea.travelFeePerKm}` : 'off'}
+        business={business}
+        busy={busy === 'homeService'}
+        onSave={saveHomeServiceArea}
+        onDisable={disableHomeService}
+      />
 
       <Section title={`Services (${business.services.length})`}>
         <div className="divide-y divide-border rounded-xl border border-border bg-surface">

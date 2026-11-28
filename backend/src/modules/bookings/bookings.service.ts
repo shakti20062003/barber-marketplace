@@ -9,6 +9,7 @@ import {
 import type { BookingStatus } from 'database';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SlotLockService } from '../../common/redis/slot-lock.service.js';
+import { computeTravelFee } from '../../common/geo/travel-fee.js';
 import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
 import { generateBookingOtp, hashBookingOtp } from './otp.util.js';
 import { CallBridgeService } from './call-bridge.service.js';
@@ -187,7 +188,8 @@ export class BookingsService {
       throw new NotFoundException('Business not found');
     }
     assertPaymentMethodAvailable(dto.paymentMethod);
-    let homeAddress: { formattedAddress: string } | null = null;
+    let homeAddress: { formattedAddress: string; lat: number; lng: number } | null = null;
+    let travelFee = 0;
     if (dto.serviceLocationType === 'HOME_SERVICE') {
       if (!dto.addressId) {
         throw new BadRequestException('addressId is required for home service bookings');
@@ -197,6 +199,19 @@ export class BookingsService {
         throw new ForbiddenException('This address does not belong to you');
       }
       homeAddress = address;
+      // Server-recomputed here, never trusted from the client — mirrors
+      // BusinessesService.quoteHomeServiceFee() so the fare shown before
+      // confirming always matches what's actually charged.
+      const area = await this.prisma.homeServiceArea.findFirst({ where: { businessId: dto.businessId } });
+      if (area) {
+        travelFee = computeTravelFee(
+          { travelFeeBase: Number(area.travelFeeBase), travelFeePerKm: Number(area.travelFeePerKm) },
+          business.lat,
+          business.lng,
+          address.lat,
+          address.lng,
+        ).travelFee;
+      }
     }
 
     const slotStart = new Date(dto.slotStart);
@@ -280,6 +295,7 @@ export class BookingsService {
             status: initialStatus,
             serviceLocationType: dto.serviceLocationType,
             addressId: dto.addressId,
+            travelFeeAmount: dto.serviceLocationType === 'HOME_SERVICE' ? travelFee : null,
             otpHash: otp.hash,
             // Kept so the customer can see their code again under Upcoming
             // bookings. Only ever returned to the booking's own customer —
@@ -291,7 +307,7 @@ export class BookingsService {
         await tx.payment.create({
           data: {
             bookingId: created.id,
-            amount: service.price,
+            amount: Number(service.price) + travelFee,
             provider: dto.paymentMethod === 'PAY_NOW' ? 'razorpay' : 'cash',
             status: dto.paymentMethod === 'PAY_NOW' ? 'CREATED' : 'PENDING',
           },
@@ -322,8 +338,8 @@ export class BookingsService {
         otp: dto.paymentMethod === 'PAY_AT_SHOP' ? otp.code : undefined, // shown in-app once confirmed
         payment:
           dto.paymentMethod === 'PAY_NOW'
-            ? { requiresPayment: true, amount: service.price, razorpayOrderId: null as string | null }
-            : { requiresPayment: false, amount: service.price },
+            ? { requiresPayment: true, amount: Number(service.price) + travelFee, razorpayOrderId: null as string | null, travelFee }
+            : { requiresPayment: false, amount: Number(service.price) + travelFee, travelFee },
       };
     } catch (err) {
       if (dto.paymentMethod === 'PAY_AT_SHOP') {
@@ -354,6 +370,7 @@ export class BookingsService {
         review: { select: { id: true, rating: true, text: true } },
         payment: { select: { amount: true } },
         addOns: { include: { service: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+        address: { select: { formattedAddress: true } },
       },
     });
 
@@ -362,6 +379,8 @@ export class BookingsService {
       slotStart: b.slotStart,
       slotEnd: b.slotEnd,
       status: b.status,
+      serviceLocationType: b.serviceLocationType,
+      address: b.address?.formattedAddress ?? null,
       business: {
         id: b.business.id,
         name: b.business.name,
@@ -377,6 +396,7 @@ export class BookingsService {
         price: a.price,
         durationMinutes: a.durationMinutes,
       })),
+      travelFeeAmount: b.travelFeeAmount,
       totalAmount: b.payment?.amount ?? b.service.price,
       staff: b.staff ? { name: b.staff.name } : null,
       hasReview: b.review != null,
@@ -427,6 +447,7 @@ export class BookingsService {
         customer: { name: b.customer.name },
         staff: b.staff ? { name: b.staff.name } : null,
         totalAmount: b.payment?.amount ?? b.service.price,
+        travelFeeAmount: b.travelFeeAmount,
         address: b.address?.formattedAddress ?? null,
         createdAt: b.createdAt,
       })),

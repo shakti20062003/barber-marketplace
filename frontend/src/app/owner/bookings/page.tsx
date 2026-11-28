@@ -89,6 +89,9 @@ export default function OwnerBookingHistoryPage() {
                   {b.status.replace('_', ' ')}
                 </span>
                 <p className="mt-1 text-sm font-semibold">₹{b.totalAmount}</p>
+                {b.travelFeeAmount != null && (
+                  <p className="text-[10px] text-muted">incl. ₹{b.travelFeeAmount} travel</p>
+                )}
               </div>
             </div>
           </div>

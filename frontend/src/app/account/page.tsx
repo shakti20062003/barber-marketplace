@@ -243,7 +243,11 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
             {booking.service.name}
             {booking.addOns.length > 0 && <> +{booking.addOns.length} more</>}
             {booking.staff && <> · {booking.staff.name}</>}
+            {booking.serviceLocationType === 'HOME_SERVICE' && <> · 🏠 Home visit</>}
           </p>
+          {booking.serviceLocationType === 'HOME_SERVICE' && booking.address && (
+            <p className="truncate text-xs text-muted">{booking.address}</p>
+          )}
           <p className="text-sm">{formatSlot(booking.slotStart)}</p>
         </div>
         <span className={`self-center text-muted transition ${open ? 'rotate-180' : ''}`} aria-hidden>
@@ -267,6 +271,12 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
                 <span>₹{a.price}</span>
               </div>
             ))}
+            {booking.travelFeeAmount != null && (
+              <div className="flex justify-between">
+                <span>Travel fee</span>
+                <span>₹{booking.travelFeeAmount}</span>
+              </div>
+            )}
             <div className="flex justify-between border-t border-border pt-1 font-semibold">
               <span>Total</span>
               <span>₹{booking.totalAmount}</span>

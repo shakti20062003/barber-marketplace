@@ -7,7 +7,7 @@ import { getToken } from '@/lib/auth-client';
 import { formatHhmm, formatTime } from '@/lib/image';
 import SlotPicker from '@/components/SlotPicker';
 import AddressPicker from '@/components/AddressPicker';
-import type { Address, BusinessDetail } from '@/lib/types';
+import type { Address, BusinessDetail, HomeServiceQuote } from '@/lib/types';
 
 const LATE_GRACE_MINUTES = 10;
 
@@ -25,7 +25,15 @@ export default function BookPage() {
   const [paymentMethod, setPaymentMethod] = useState<'PAY_NOW' | 'PAY_AT_SHOP'>('PAY_AT_SHOP');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState<{ bookingId: string; otp?: string; start: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    bookingId: string;
+    otp?: string;
+    start: string;
+    amount: number;
+    travelFee: number;
+  } | null>(null);
+  const [quote, setQuote] = useState<HomeServiceQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
 
   useEffect(() => {
     apiFetch<BusinessDetail>(`/businesses/${id}`)
@@ -36,6 +44,20 @@ export default function BookPage() {
       .catch(() => setError('Could not load this salon.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => {
+    if (!homeVisit || !address) {
+      setQuote(null);
+      return;
+    }
+    const token = getToken();
+    if (!token) return;
+    setQuoteLoading(true);
+    apiFetch<HomeServiceQuote>(`/businesses/${id}/home-service-quote?addressId=${address.id}`, { token })
+      .then(setQuote)
+      .catch(() => setQuote(null))
+      .finally(() => setQuoteLoading(false));
+  }, [id, homeVisit, address]);
 
   const service = business?.services.find((s) => s.id === serviceId);
   const homeServiceStaff = business?.staff.filter((s) => s.homeServiceCapable) ?? [];
@@ -58,7 +80,11 @@ export default function BookPage() {
     setLoading(true);
     setError(null);
     try {
-      const result = await apiFetch<{ booking: { id: string }; otp?: string }>('/bookings', {
+      const result = await apiFetch<{
+        booking: { id: string };
+        otp?: string;
+        payment: { amount: number; travelFee?: number };
+      }>('/bookings', {
         method: 'POST',
         token,
         body: JSON.stringify({
@@ -71,7 +97,13 @@ export default function BookPage() {
           addressId: homeVisit ? address?.id : undefined,
         }),
       });
-      setConfirmation({ bookingId: result.booking.id, otp: result.otp, start: selectedSlot.start });
+      setConfirmation({
+        bookingId: result.booking.id,
+        otp: result.otp,
+        start: selectedSlot.start,
+        amount: result.payment.amount,
+        travelFee: result.payment.travelFee ?? 0,
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create booking. Try another slot.');
     } finally {
@@ -97,6 +129,23 @@ export default function BookPage() {
             <p className="text-sm text-muted">Show this code at the salon</p>
             <p className="mt-1 text-3xl font-bold tracking-widest text-brand">{confirmation.otp}</p>
             <p className="mt-1 text-xs text-muted">You can always find it again under My bookings.</p>
+          </div>
+        )}
+
+        {confirmation.travelFee > 0 && service && (
+          <div className="mt-4 space-y-1 rounded-xl border border-border bg-surface p-4 text-left text-sm">
+            <div className="flex justify-between">
+              <span>{service.name}</span>
+              <span>₹{service.price}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Travel fee</span>
+              <span>₹{confirmation.travelFee}</span>
+            </div>
+            <div className="flex justify-between border-t border-border pt-1 font-semibold">
+              <span>Total</span>
+              <span>₹{confirmation.amount}</span>
+            </div>
           </div>
         )}
 
@@ -250,6 +299,32 @@ export default function BookPage() {
         </div>
       </div>
 
+      {homeVisit && address && (
+        <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+          <p className="mb-1.5 text-sm font-semibold">Fare</p>
+          {quoteLoading && <p className="text-sm text-muted">Calculating fare…</p>}
+          {!quoteLoading && quote && service && (
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between">
+                <span>{service.name}</span>
+                <span>₹{service.price}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>
+                  Travel fee <span className="text-xs text-muted">({quote.distanceKm} km)</span>
+                </span>
+                <span>₹{quote.travelFee}</span>
+              </div>
+              <div className="flex justify-between border-t border-border pt-1 font-semibold">
+                <span>Total</span>
+                <span>₹{Number(service.price) + quote.travelFee}</span>
+              </div>
+            </div>
+          )}
+          {!quoteLoading && !quote && <p className="text-sm text-muted">Could not calculate the fare for this address.</p>}
+        </div>
+      )}
+
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
       <div className="pb-safe fixed inset-x-0 bottom-16 left-0 right-0 border-t border-border bg-surface/95 p-3 backdrop-blur sm:static sm:mt-6 sm:border-0 sm:bg-transparent sm:p-0">
@@ -262,7 +337,9 @@ export default function BookPage() {
             {loading
               ? 'Confirming…'
               : selectedSlot
-                ? `Confirm ${formatTime(selectedSlot.start)}${service ? ` · ₹${service.price}` : ''}`
+                ? `Confirm ${formatTime(selectedSlot.start)}${
+                    service ? ` · ₹${homeVisit && quote ? Number(service.price) + quote.travelFee : service.price}` : ''
+                  }`
                 : 'Pick a time'}
           </button>
         </div>

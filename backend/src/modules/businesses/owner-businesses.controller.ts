@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/roles.decorator.js';
 import { RateLimit } from '../../common/rate-limit/rate-limit.js';
@@ -22,6 +22,7 @@ import {
   type VerifyStaffDto,
 } from './dto/staff.dto.js';
 import { createMediaSchema, type CreateMediaDto } from './dto/media.dto.js';
+import { homeServiceAreaSchema, type HomeServiceAreaDto } from './dto/home-service-area.dto.js';
 
 @Controller('owner')
 @Roles('OWNER')
@@ -106,6 +107,21 @@ export class OwnerBusinessesController {
   @Post('businesses/:id/staff/:staffId/link-self')
   linkStaffToSelf(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Param('staffId') staffId: string) {
     return this.businesses.linkStaffToSelf(id, staffId, user.id);
+  }
+
+  /** Turns home service on (or updates its call-out fee) — the only way a salon becomes home-visit bookable. */
+  @Put('businesses/:id/home-service-area')
+  setHomeServiceArea(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(homeServiceAreaSchema)) dto: HomeServiceAreaDto,
+  ) {
+    return this.businesses.setHomeServiceArea(id, user.id, dto);
+  }
+
+  @Delete('businesses/:id/home-service-area')
+  removeHomeServiceArea(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.businesses.removeHomeServiceArea(id, user.id);
   }
 
   @Get('businesses/:id/dashboard')

@@ -686,6 +686,7 @@ Frontend conventions:
 | `GET /search/businesses` | 🔓 | `lat, lng, radiusKm, category, q, openNow, minRating, page, limit` |
 | `GET /businesses/:id` | 🔓 | Verified salon detail (+ `openNow`, `todayHours`) |
 | `GET /businesses/:id/availability` | 🔓 | `serviceId, date (YYYY-MM-DD), staffId?, homeService?` → `{closed, hours, grid[], slots[]}` |
+| `GET /businesses/:id/home-service-quote?addressId=` | customer | `{distanceKm, travelFeeBase, travelFeePerKm, travelFee}` — live fare quote before confirming a home visit; 404s if the salon hasn't turned on home service (added 2026-11-28) |
 | `GET /businesses/:id/reviews` | 🔓 | Reviews |
 | `GET /cities` · `GET /categories` | 🔓 | Catalog |
 | `GET /styles?gender=MEN\|WOMEN` | 🔓 | Style Finder catalogue (active styles) |
@@ -708,6 +709,8 @@ Frontend conventions:
 | `POST /owner/businesses/:id/staff` · `PATCH …/staff/:staffId` | owner | Staff (`PATCH` also accepts `active` — soft delete/restore, added 2026-11-28) |
 | `POST .../staff/:staffId/verify` | owner | `{photoUrl, consentAccepted: true}` — owner confirms barber identity; staff unbookable until this (added 2026-11-28) |
 | `POST .../staff/:staffId/link-self` | owner | Solo-stylist case: links + auto-verifies the owner's own account, no OTP (added 2026-11-28) |
+| `PUT /owner/businesses/:id/home-service-area` | owner | `{travelFeeBase, travelFeePerKm}` — turns home service on (or updates the fee); the only way `hasHomeService` becomes true (added 2026-11-28) |
+| `DELETE /owner/businesses/:id/home-service-area` | owner | Turns home service off for this salon (added 2026-11-28) |
 | `POST /owner/businesses/:id/media` · `DELETE …/media/:mediaId` | owner | Salon photos (URL or uploaded data URL) |
 | `GET /admin/stats` | admin | Tile counts |
 | `GET /admin/businesses?status=PENDING\|VERIFIED\|REJECTED` | admin | Salons by status |
@@ -789,7 +792,7 @@ Controls in place. **Keep them when changing code.**
 | SMS | None (phone OTP is test-only) | DLT-registered SMS provider (paid) when affordable; then `PHONE_LOGIN=on` with real SMS and `NODE_ENV=production` |
 | Notifications | Owner push alerts (book/change/cancel/add-on), customer "salon cancelled", and customer pre-visit reminders (T-24h/T-1h, §7.2e) live | Waitlist alerts, SMS fallback, a booking-confirmation push to the customer (still TODO in `bookings.service.ts`) |
 | Home-visit booking of a specific barber | Shipped end-to-end 2026-11-28 (barber login/engaged status/portfolio, addresses CRUD, stylist picker, home-visit toggle/address picker, `/staff` dashboard, owner accountability push) | — |
-| Home-service areas (real geo) | Presence-only gate (`hasHomeService`); no radius/polygon check or travel fee | Use `HomeServiceArea.radiusKm`/`polygon`, `travelFeeBase`/`travelFeePerKm` once needed |
+| Home-service area radius/polygon enforcement | Presence-only gate (`hasHomeService`); travel fee is real (added 2026-11-28) but `radiusKm`/`polygon` are stored and unused — a booking is never rejected for being "too far" | Use `HomeServiceArea.radiusKm`/`polygon` in `quoteHomeServiceFee`/`create()` once needed |
 | Image storage | Inline data URLs in Postgres | Cloudinary/S3 |
 | Rate limiting | Only OTP routes | `@nestjs/throttler` doesn't support Nest 12 yet |
 | Google/email login, loyalty/referrals/wallet | Not built | V2/V3 per PRD |

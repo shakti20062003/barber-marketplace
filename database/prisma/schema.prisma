@@ -436,6 +436,11 @@ model Booking {
   status              BookingStatus       @default(PENDING)
   serviceLocationType ServiceLocationType @default(IN_SALON)
   addressId           String?
+  // Server-computed at booking time from the salon's HomeServiceArea +
+  // haversine distance to the address — never client-supplied. Null for
+  // IN_SALON bookings; may be 0 for a HOME_SERVICE booking at a salon that
+  // charges no call-out fee.
+  travelFeeAmount     Decimal?            @db.Decimal(10, 2)
   otpHash             String?
   otpCode             String?
   cancellationReason  String?

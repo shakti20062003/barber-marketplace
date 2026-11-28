@@ -7,6 +7,56 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-28 (6) — Home service: real enable switch, discovery page, fare breakdown
+
+Founder tested home-visit booking and found it behaved exactly like a normal
+salon booking with no address prompt. Root cause found by reading the code:
+`HomeServiceArea` (the model that makes `Business.hasHomeService` true) has
+had **zero create/update endpoints** since it was added in Phase 2 — no
+salon could ever actually turn home service on, so the home-visit toggle +
+`AddressPicker` already built in `salons/[id]/book/page.tsx` were dead code.
+Built: (1) a real owner-facing "Offers home visits" switch + call-out/per-km
+fee settings in Manage (`HomeServiceSection`), backed by new
+`PUT`/`DELETE /owner/businesses/:id/home-service-area` endpoints; (2) a
+dedicated `/home-service` discovery page listing only salons with it turned
+on (reusing the search endpoint's existing, previously-unreachable
+`homeService=true` filter), linked from a new home-page banner; (3) a
+server-computed, Uber/Rapido-style fare breakdown (service price + travel
+fee based on haversine distance) shown live during booking via a new
+`GET /businesses/:id/home-service-quote` endpoint, with the same formula
+(`common/geo/travel-fee.ts`'s `computeTravelFee`) re-run server-side at
+booking creation — never trusting the client's number — so the fee actually
+gets charged (added to `Payment.amount`, stored as the new
+`Booking.travelFeeAmount`). Previously `Payment.amount` was always just
+`service.price`, home visit or not.
+
+Surfaced the new fields end to end: `findForCustomer`/`GET /bookings/me` had
+no `serviceLocationType`/`address` at all before this (a real pre-existing
+gap vs. the owner's own booking-history endpoint) — now both customer and
+owner views show a "🏠 Home visit" line, the address, and a travel-fee
+breakdown. Migration `20261128215315_add_booking_travel_fee` adds the one
+new nullable column (no backfill needed — null just means "not a home
+visit", no existing behavior changes).
+
+**Bug caught during browser verification, fixed before shipping:** the fare
+total on the booking page showed `₹300200` instead of `₹500` — `service.price`
+from the API arrives as a string (Prisma Decimal JSON serialization), so
+`service.price + quote.travelFee` was doing string concatenation, not
+addition. Fixed with explicit `Number(service.price)` everywhere the
+frontend does arithmetic on a service price for the first time. Worth
+remembering: **any new frontend code that does arithmetic on a money field
+from the API must wrap it in `Number(...)` — don't assume it's already a
+number just because the TS type says so.**
+
+Verified: full scripted API pass (owner enable → quote → book → charged
+correctly → disable, `home-service-test.mjs`) plus a real browser
+click-through (Manage settings save/persist, `/home-service` listing only
+the one enabled salon, home-page banner, live fare quote during booking,
+confirmation screen breakdown, `/account` breakdown, owner booking-history
+travel-fee line) — the string-concat bug above was only caught by actually
+looking at the rendered page, not by `tsc`/lint/build, which were all clean.
+`npm run test`/lint/build clean on both sides.
+
 ## 2026-11-28 (5) — Barber identity verification
 
 Founder wants barbers to only become bookable after the salon owner

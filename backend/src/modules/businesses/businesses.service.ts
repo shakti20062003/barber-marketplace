@@ -2,12 +2,14 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { boundingBox, haversineDistanceKm } from '../../common/geo/haversine.js';
+import { computeTravelFee } from '../../common/geo/travel-fee.js';
 import type { SearchBusinessesDto } from './dto/search-businesses.dto.js';
 import type { CreateBusinessDto, UpdateBusinessDto } from './dto/create-business.dto.js';
 import type { CreateServiceDto, UpdateServiceDto } from './dto/service.dto.js';
 import type { CreateStaffDto, UpdateStaffDto, VerifyStaffDto } from './dto/staff.dto.js';
 import type { AvailabilityQueryDto } from './dto/availability-query.dto.js';
 import type { CreateMediaDto } from './dto/media.dto.js';
+import type { HomeServiceAreaDto } from './dto/home-service-area.dto.js';
 import { computeAchievements, earnedBadges } from './achievements.js';
 import {
   SLOT_STEP_MINUTES,
@@ -237,12 +239,18 @@ export class BusinessesService {
         media: { orderBy: { order: 'asc' } },
         services: true,
         staff: true,
+        homeServiceAreas: true,
       },
     });
     if (!business) return business;
+    const { homeServiceAreas, ...rest } = business;
+    const area = homeServiceAreas[0];
     return {
-      ...business,
+      ...rest,
       staff: business.staff.map(({ userId, ...s }) => ({ ...s, hasLogin: !!userId })),
+      homeServiceArea: area
+        ? { travelFeeBase: Number(area.travelFeeBase), travelFeePerKm: Number(area.travelFeePerKm) }
+        : null,
     };
   }
 
@@ -272,6 +280,58 @@ export class BusinessesService {
   async addService(businessId: string, ownerUserId: string, dto: CreateServiceDto) {
     await this.assertOwnership(businessId, ownerUserId);
     return this.prisma.service.create({ data: { ...dto, businessId } });
+  }
+
+  /** Turns home service on (or updates its fee) — the only way `hasHomeService` can become true. */
+  async setHomeServiceArea(businessId: string, ownerUserId: string, dto: HomeServiceAreaDto) {
+    const business = await this.assertOwnership(businessId, ownerUserId);
+    const existing = await this.prisma.homeServiceArea.findFirst({ where: { businessId } });
+    const area = existing
+      ? await this.prisma.homeServiceArea.update({
+          where: { id: existing.id },
+          data: { travelFeeBase: dto.travelFeeBase, travelFeePerKm: dto.travelFeePerKm },
+        })
+      : await this.prisma.homeServiceArea.create({
+          data: { businessId, cityId: business.cityId, travelFeeBase: dto.travelFeeBase, travelFeePerKm: dto.travelFeePerKm },
+        });
+    return { travelFeeBase: Number(area.travelFeeBase), travelFeePerKm: Number(area.travelFeePerKm) };
+  }
+
+  /** Turns home service off entirely for this salon. */
+  async removeHomeServiceArea(businessId: string, ownerUserId: string) {
+    await this.assertOwnership(businessId, ownerUserId);
+    await this.prisma.homeServiceArea.deleteMany({ where: { businessId } });
+    return { success: true };
+  }
+
+  /**
+   * Live fare quote for the booking page, Uber/Rapido-style — the exact
+   * same formula `bookings.service.ts`'s create() uses, so the number the
+   * customer sees before confirming always matches what gets charged.
+   */
+  async quoteHomeServiceFee(businessId: string, addressId: string, customerId: string) {
+    const [business, area, address] = await Promise.all([
+      this.prisma.business.findUnique({ where: { id: businessId } }),
+      this.prisma.homeServiceArea.findFirst({ where: { businessId } }),
+      this.prisma.address.findUnique({ where: { id: addressId } }),
+    ]);
+    if (!business || business.verificationStatus !== 'VERIFIED') {
+      throw new NotFoundException('Business not found');
+    }
+    if (!area) throw new NotFoundException('This salon does not offer home visits');
+    if (!address || address.userId !== customerId) {
+      throw new ForbiddenException('This address does not belong to you');
+    }
+    const travelFeeBase = Number(area.travelFeeBase);
+    const travelFeePerKm = Number(area.travelFeePerKm);
+    const { distanceKm, travelFee } = computeTravelFee(
+      { travelFeeBase, travelFeePerKm },
+      business.lat,
+      business.lng,
+      address.lat,
+      address.lng,
+    );
+    return { distanceKm, travelFeeBase, travelFeePerKm, travelFee };
   }
 
   async updateService(businessId: string, serviceId: string, ownerUserId: string, dto: UpdateServiceDto) {

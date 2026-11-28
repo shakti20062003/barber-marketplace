@@ -119,6 +119,16 @@ export default async function Page(props: PageProps<'/'>) {
         {data && <CompareSection salons={data.results} />}
       </Reveal>
 
+      <Reveal className="mx-auto w-full max-w-5xl px-4">
+        <Link
+          href="/home-service"
+          className="shadow-premium flex items-center justify-between gap-3 rounded-2xl bg-accent-tint px-5 py-4 text-accent"
+        >
+          <span className="font-semibold">🏠 Home visits near you — book a barber at your door</span>
+          <span aria-hidden>→</span>
+        </Link>
+      </Reveal>
+
       <Reveal>
         <PricingSection />
       </Reveal>

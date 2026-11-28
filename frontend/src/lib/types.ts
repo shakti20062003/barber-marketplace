@@ -231,6 +231,15 @@ export interface OwnerBusinessDetail {
   media: { id: string; url: string; type: string }[];
   services: Service[];
   staff: OwnerStaff[];
+  /** null = home visits are off; the only way `hasHomeService` becomes true for this salon. */
+  homeServiceArea: { travelFeeBase: number; travelFeePerKm: number } | null;
+}
+
+export interface HomeServiceQuote {
+  distanceKm: number;
+  travelFeeBase: number;
+  travelFeePerKm: number;
+  travelFee: number;
 }
 
 export interface PendingBusiness {
@@ -260,9 +269,12 @@ export interface MyBooking {
   slotStart: string;
   slotEnd: string;
   status: BookingStatus;
+  serviceLocationType: 'IN_SALON' | 'HOME_SERVICE';
+  address: string | null;
   business: { id: string; name: string; image: string | null; lat: number; lng: number; address: string | null };
   service: { id: string; name: string; price: number; durationMinutes: number };
   addOns: { id: string; name: string; price: number; durationMinutes: number }[];
+  travelFeeAmount: number | null;
   totalAmount: number;
   staff: { name: string } | null;
   hasReview: boolean;
@@ -281,6 +293,7 @@ export interface OwnerBookingHistoryItem {
   customer: { name: string };
   staff: { name: string } | null;
   totalAmount: number;
+  travelFeeAmount: number | null;
   address: string | null;
   createdAt: string;
 }
