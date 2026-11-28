@@ -7,6 +7,65 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-28 (7) — Salon booking no longer picks a specific barber; home-visit UX/location fixes
+
+Founder feedback after trying the shipped home-service feature: (1) "no one
+can book barber for the saloon... whoever is available will cut the hair,
+otherwise there will be conflicts" — specific-barber selection, which has
+always existed for in-salon bookings too, is now home-visit only; (2) travel
+fee showing ₹300 "for how close the address is"; (3) the in-salon "reach on
+time, 10-min grace" banner was shown on the home-visit confirmation screen
+too, where it makes no sense; (4) wants a dedicated Home Service page/tab
+like Home/Search/Styles/Account, not a banner buried in the home page.
+
+**(1) Specific-barber booking restricted to home visits** — real latent bug
+found while fixing this: `SlotPicker` always resolved "Any available" down
+to a concrete `staffIds[0]` captured from the availability grid at slot-pick
+time, and the booking page sent that fixed id to `POST /bookings` even for
+in-salon bookings. Two customers hitting the same displayed slot could both
+get routed to the same named stylist from a stale snapshot and conflict,
+even when another stylist was genuinely free — `findAnyAvailableStaff()`
+already exists server-side to decide this correctly at the instant of
+booking, but the frontend was bypassing it. Fixed in
+`salons/[id]/book/page.tsx`: the "Stylist" picker only renders when
+`homeVisit` is true, and `staffId` is omitted entirely from the request for
+in-salon bookings (`homeVisit ? selectedSlot.staffId : undefined`) — this is
+the fix for the conflict, not just the hidden UI. `/barbers/[id]`'s "Book
+this barber" CTA now only offers the specific-barber flow
+(`?staffId=&homeVisit=1`) for home-service-capable staff; others get a plain
+"Book at {salon}" link.
+
+**(2) Travel fee investigation** — the fee formula, haversine distance, and
+every value conversion were re-verified and are correct (confirmed live: an
+address placed ~1.6 km from a salon's coordinates produced exactly
+`80 + 12×1.6 ≈ 99`, matching the owner's configured ₹80 base / ₹12-per-km).
+Found the real root cause instead: `owner/page.tsx`'s salon-creation form
+defaulted `lat`/`lng` to Mumbai's fallback coordinates
+(`19.076, 72.8777`) — confirmed the seed salon used in testing sits at
+exactly that point — so any owner who skips "Use my current location" (or
+it fails) gets a salon permanently pinned there, silently breaking every
+home-visit distance/fee calc for real nearby addresses. Fixed: the form no
+longer defaults to any coordinates, added a "paste a Google Maps link"
+fallback (same component as `AddressPicker`), and "Create listing" is now
+disabled until a real location is set. This only prevents the mistake for
+*new* salons — an owner whose salon is already stuck at the fallback still
+needs to fix it themselves under Manage → Location.
+
+**(3)** Booking confirmation now branches on `serviceLocationType`: the
+"⏰ Please reach on time" / 10-min-grace banner only shows for `IN_SALON`;
+home visits show "🏠 Your barber is on the way" instead.
+
+**(4)** Removed the home-page banner; added a proper nav entry instead —
+`MobileTabBar.tsx` gained a 5th tab ("Home visit", next to Search) and
+`Nav.tsx` gained a "🏠 Home visits" desktop link next to Style Finder.
+
+Verified: build/lint clean both sides; browser pass confirmed the Stylist
+picker is gone for in-salon bookings and reappears for home visits, an
+in-salon booking succeeds with no staffId sent and shows the salon banner,
+a home-visit booking shows the new "barber is on the way" banner and the
+correct distance-based fee, and the nav tab/link work. Test bookings/user
+cleaned up afterward.
+
 ## 2026-11-28 (6) — Home service: real enable switch, discovery page, fare breakdown
 
 Founder tested home-visit booking and found it behaved exactly like a normal

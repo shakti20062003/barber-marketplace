@@ -14,6 +14,31 @@ async function getStaff(id: string): Promise<StaffDetail> {
   }
 }
 
+// A specific barber can only be booked for a home visit (picking one at the
+// salon is no longer offered — whoever's free there takes the walk-in/booking
+// to avoid two customers racing for the same named stylist). A barber who
+// doesn't do home visits isn't individually bookable at all from here.
+function BookCta({ staff }: { staff: StaffDetail }) {
+  if (!staff.homeServiceCapable) {
+    return (
+      <Link
+        href={`/salons/${staff.business.id}/book`}
+        className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
+      >
+        Book at {staff.business.name}
+      </Link>
+    );
+  }
+  return (
+    <Link
+      href={`/salons/${staff.business.id}/book?staffId=${staff.id}&homeVisit=1`}
+      className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
+    >
+      🏠 Book {staff.name} for a home visit
+    </Link>
+  );
+}
+
 export async function generateMetadata(props: PageProps<'/barbers/[id]'>) {
   const { id } = await props.params;
   try {
@@ -96,22 +121,12 @@ export default async function Page(props: PageProps<'/barbers/[id]'>) {
         )}
 
         <div className="mt-6 hidden sm:block">
-          <Link
-            href={`/salons/${staff.business.id}/book?staffId=${staff.id}`}
-            className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
-          >
-            Book this barber
-          </Link>
+          <BookCta staff={staff} />
         </div>
       </div>
 
       <div className="pb-safe fixed inset-x-0 bottom-16 z-30 border-t border-border bg-surface/95 p-3 backdrop-blur sm:hidden">
-        <Link
-          href={`/salons/${staff.business.id}/book?staffId=${staff.id}`}
-          className="block w-full rounded-xl bg-brand py-3 text-center font-semibold text-brand-foreground"
-        >
-          Book this barber
-        </Link>
+        <BookCta staff={staff} />
       </div>
     </div>
   );

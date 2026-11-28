@@ -12,6 +12,7 @@ import BookingAlerts from '@/components/BookingAlerts';
 import AccountLinks from '@/components/AccountLinks';
 import { cacheKey, useCachedState } from '@/lib/clientCache';
 import { formatTime } from '@/lib/image';
+import { coordsFromMapsLink } from '@/lib/location';
 
 interface OwnerBusiness {
   id: string;
@@ -249,7 +250,14 @@ export default function OwnerPage() {
   const [businesses, setBusinesses] = useCachedState<OwnerBusiness[] | null>(cacheKey('owner:businesses'), null);
   const [dashboard, setDashboard] = useCachedState<Dashboard | null>(cacheKey('owner:dashboard'), null);
   const [cities, setCities] = useState<City[]>([]);
-  const [form, setForm] = useState({ name: '', category: 'Unisex', cityId: '', lat: '19.076', lng: '72.8777' });
+  // No default lat/lng: a salon must never be silently created at a
+  // fallback location (a past default of Mumbai's coordinates meant any
+  // owner who skipped "Use my current location" got a salon pinned there
+  // forever, which then silently broke home-visit distance/fee math for a
+  // genuinely nearby address). The owner must actively set a real location.
+  const [form, setForm] = useState({ name: '', category: 'Unisex', cityId: '', lat: '', lng: '' });
+  const [mapsLink, setMapsLink] = useState('');
+  const [locationMsg, setLocationMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [avatarUrl, setAvatarUrl] = useCachedState<string | null>(cacheKey('owner:avatar'), null);
@@ -352,25 +360,55 @@ export default function OwnerPage() {
           </select>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              setLocationMsg('Finding your location…');
               navigator.geolocation?.getCurrentPosition(
-                (pos) =>
-                  setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(6), lng: pos.coords.longitude.toFixed(6) })),
-                () => setError('Could not get your location — you can set it later under Manage → Location.'),
+                (pos) => {
+                  setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(6), lng: pos.coords.longitude.toFixed(6) }));
+                  setLocationMsg(`Got it (accurate to ~${Math.round(pos.coords.accuracy)} m).`);
+                },
+                () => setLocationMsg('Could not get your location. Allow location access, or paste a Google Maps link below.'),
                 { enableHighAccuracy: true, timeout: 15000 },
-              )
-            }
+              );
+            }}
             className="w-full rounded-xl bg-accent-tint py-2.5 text-sm font-semibold text-accent"
           >
             📍 Use my current location (stand inside the salon)
           </button>
+          <div className="flex gap-2">
+            <input
+              value={mapsLink}
+              onChange={(e) => setMapsLink(e.target.value)}
+              placeholder="…or paste a Google Maps link"
+              className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const c = coordsFromMapsLink(mapsLink);
+                if (!c) {
+                  setLocationMsg('Could not read a location from that link. Open it in Google Maps, tap Share, and paste the full link.');
+                  return;
+                }
+                setForm((f) => ({ ...f, lat: c.lat.toFixed(6), lng: c.lng.toFixed(6) }));
+                setLocationMsg('Location read from the link.');
+              }}
+              disabled={!mapsLink.trim()}
+              className="shrink-0 rounded-lg border border-border px-3 py-2 text-sm font-semibold disabled:opacity-50"
+            >
+              Use
+            </button>
+          </div>
           <p className="text-xs text-muted">
-            Location: {form.lat}, {form.lng} — you can fine-tune it later under Manage → Location.
+            {form.lat && form.lng
+              ? `Location: ${form.lat}, ${form.lng} — you can fine-tune it later under Manage → Location.`
+              : 'Set a real location before creating your listing — a wrong or default location will make home-visit distances and fees wrong for every booking.'}
           </p>
+          {locationMsg && <p className="text-xs text-muted">{locationMsg}</p>}
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button
             onClick={createBusiness}
-            disabled={submitting || !form.name || !form.cityId}
+            disabled={submitting || !form.name || !form.cityId || !form.lat || !form.lng}
             className="w-full rounded-xl bg-brand py-3 font-semibold text-brand-foreground disabled:opacity-50"
           >
             {submitting ? 'Creating…' : 'Create listing'}

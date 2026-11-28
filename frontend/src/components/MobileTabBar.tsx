@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { getStoredUser } from '@/lib/auth-client';
 import type { CurrentUser } from '@/lib/types';
 
-function TabIcon({ name }: { name: 'home' | 'search' | 'styles' | 'salon' | 'profile' }) {
+function TabIcon({ name }: { name: 'home' | 'search' | 'homeservice' | 'styles' | 'salon' | 'profile' }) {
   const common = { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   switch (name) {
     case 'home':
@@ -21,6 +21,14 @@ function TabIcon({ name }: { name: 'home' | 'search' | 'styles' | 'salon' | 'pro
         <svg {...common}>
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />
+        </svg>
+      );
+    case 'homeservice':
+      // map pin — "comes to your location"
+      return (
+        <svg {...common}>
+          <path d="M12 21.5s7-6.1 7-11.8A7 7 0 0 0 5 9.7c0 5.7 7 11.8 7 11.8Z" />
+          <circle cx="12" cy="9.5" r="2.3" />
         </svg>
       );
     case 'styles':
@@ -60,6 +68,7 @@ export default function MobileTabBar() {
   const tabs = [
     { href: '/', label: 'Home', icon: 'home' as const, active: pathname === '/' },
     { href: '/search', label: 'Search', icon: 'search' as const, active: pathname === '/search' },
+    { href: '/home-service', label: 'Home visit', icon: 'homeservice' as const, active: pathname === '/home-service' },
     { href: '/styles', label: 'Styles', icon: 'styles' as const, active: pathname === '/styles' },
     user
       ? {

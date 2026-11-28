@@ -691,7 +691,7 @@ Frontend conventions:
 | `GET /cities` · `GET /categories` | 🔓 | Catalog |
 | `GET /styles?gender=MEN\|WOMEN` | 🔓 | Style Finder catalogue (active styles) |
 | `GET /admin/styles` · `POST /admin/styles` · `PATCH /admin/styles/:id` | admin | Manage styles (`imageUrl`, `active`, `faceShapeFit`, …) |
-| `POST /bookings` | customer | Create `{businessId, serviceId, staffId?, slotStart, paymentMethod:'PAY_AT_SHOP', serviceLocationType?:'IN_SALON'\|'HOME_SERVICE', addressId?}` → returns `otp`. Home visit requires an owned `addressId` and (if `staffId` given) a `homeServiceCapable` stylist; owner is pushed the barber + address |
+| `POST /bookings` | customer | Create `{businessId, serviceId, staffId?, slotStart, paymentMethod:'PAY_AT_SHOP', serviceLocationType?:'IN_SALON'\|'HOME_SERVICE', addressId?}` → returns `otp`. `staffId` is still accepted by the API for any location type, but the web client only ever sends it for `HOME_SERVICE` (added 2026-11-28: picking a specific barber for an in-salon booking was removed from the UI — it let a stale availability snapshot route two customers to the same named stylist while another was free; omitting `staffId` lets `findAnyAvailableStaff()` decide live at creation time). Home visit requires an owned `addressId` and (if `staffId` given) a `homeServiceCapable` stylist; owner is pushed the barber + address |
 | `GET /bookings/me` | customer | My bookings (with `confirmationCode`, `addOns`, `totalAmount`, `review {rating, text}` once reviewed) |
 | `POST /bookings/:id/add-services` | customer | `{serviceIds[]}` |
 | `POST /bookings/:id/reschedule` | customer | `{slotStart, staffId?}` (before the start time only; alerts the owner) |

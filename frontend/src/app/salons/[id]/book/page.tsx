@@ -19,7 +19,12 @@ export default function BookPage() {
   const [business, setBusiness] = useState<BusinessDetail | null>(null);
   const [serviceId, setServiceId] = useState(searchParams.get('serviceId') ?? '');
   const [preferredStaffId, setPreferredStaffId] = useState(searchParams.get('staffId') ?? '');
-  const [homeVisit, setHomeVisit] = useState(false);
+  // Choosing a specific barber only makes sense for a home visit — at the
+  // salon, whoever is actually free when the slot is confirmed takes it, so
+  // two customers can never both be routed to the same named stylist from a
+  // stale "who's free" snapshot. Deep links from a barber's profile
+  // (`/barbers/[id]`) pass `homeVisit=1` alongside `staffId`.
+  const [homeVisit, setHomeVisit] = useState(searchParams.get('homeVisit') === '1');
   const [address, setAddress] = useState<Address | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<{ staffId: string; start: string } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'PAY_NOW' | 'PAY_AT_SHOP'>('PAY_AT_SHOP');
@@ -31,6 +36,7 @@ export default function BookPage() {
     start: string;
     amount: number;
     travelFee: number;
+    serviceLocationType: 'IN_SALON' | 'HOME_SERVICE';
   } | null>(null);
   const [quote, setQuote] = useState<HomeServiceQuote | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -47,6 +53,7 @@ export default function BookPage() {
 
   useEffect(() => {
     if (!homeVisit || !address) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing a stale quote when its inputs go away
       setQuote(null);
       return;
     }
@@ -90,7 +97,12 @@ export default function BookPage() {
         body: JSON.stringify({
           businessId: id,
           serviceId,
-          staffId: selectedSlot.staffId,
+          // At the salon, never pin a specific stylist from a possibly-stale
+          // availability snapshot — leave staffId unset so the backend picks
+          // whoever is actually free the instant the booking is created.
+          // Only a home visit (accountability: the customer needs to know
+          // who's coming to their door) chooses a named barber.
+          staffId: homeVisit ? selectedSlot.staffId : undefined,
           slotStart: selectedSlot.start,
           paymentMethod,
           serviceLocationType: homeVisit ? 'HOME_SERVICE' : 'IN_SALON',
@@ -103,6 +115,7 @@ export default function BookPage() {
         start: selectedSlot.start,
         amount: result.payment.amount,
         travelFee: result.payment.travelFee ?? 0,
+        serviceLocationType: homeVisit ? 'HOME_SERVICE' : 'IN_SALON',
       });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create booking. Try another slot.');
@@ -149,13 +162,20 @@ export default function BookPage() {
           </div>
         )}
 
-        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left">
-          <p className="font-semibold text-amber-900">⏰ Please reach on time for a hassle-free service</p>
-          <p className="mt-1 text-sm text-amber-800">
-            Your slot is held for {LATE_GRACE_MINUTES} minutes after the start time. After that the salon may give it to
-            another customer.
-          </p>
-        </div>
+        {confirmation.serviceLocationType === 'IN_SALON' ? (
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left">
+            <p className="font-semibold text-amber-900">⏰ Please reach on time for a hassle-free service</p>
+            <p className="mt-1 text-sm text-amber-800">
+              Your slot is held for {LATE_GRACE_MINUTES} minutes after the start time. After that the salon may give it
+              to another customer.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 rounded-xl border border-accent/30 bg-accent-tint p-4 text-left">
+            <p className="font-semibold text-accent">🏠 Your barber is on the way</p>
+            <p className="mt-1 text-sm text-accent">They&apos;ll arrive at your address around the scheduled time.</p>
+          </div>
+        )}
 
         <button
           onClick={() => router.push('/account')}
@@ -220,33 +240,38 @@ export default function BookPage() {
               🏠 Home visit
             </button>
           </div>
+          {!homeVisit && (
+            <p className="mt-1.5 text-xs text-muted">Whichever stylist is free at that time will help you.</p>
+          )}
         </div>
       )}
 
-      <div className="mt-5">
-        <p className="mb-1.5 text-sm font-semibold">Stylist</p>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
-          <button
-            onClick={() => setPreferredStaffId('')}
-            className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${
-              !effectiveStaffId ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'
-            }`}
-          >
-            Any available
-          </button>
-          {(homeVisit ? homeServiceStaff : business?.staff ?? []).map((s) => (
+      {homeVisit && (
+        <div className="mt-5">
+          <p className="mb-1.5 text-sm font-semibold">Stylist</p>
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
             <button
-              key={s.id}
-              onClick={() => setPreferredStaffId(s.id)}
+              onClick={() => setPreferredStaffId('')}
               className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${
-                effectiveStaffId === s.id ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'
+                !effectiveStaffId ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'
               }`}
             >
-              {s.name}
+              Any available
             </button>
-          ))}
+            {homeServiceStaff.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setPreferredStaffId(s.id)}
+                className={`shrink-0 rounded-full border px-3.5 py-2 text-sm font-medium ${
+                  effectiveStaffId === s.id ? 'border-brand bg-brand text-brand-foreground' : 'border-border bg-surface'
+                }`}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {homeVisit && (
         <div className="mt-5">
@@ -271,7 +296,7 @@ export default function BookPage() {
           workingHours={business?.workingHours}
           selected={selectedSlot}
           onSelect={setSelectedSlot}
-          preferredStaffId={effectiveStaffId || undefined}
+          preferredStaffId={homeVisit ? effectiveStaffId || undefined : undefined}
           homeService={homeVisit}
         />
       </div>

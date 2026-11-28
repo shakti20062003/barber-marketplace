@@ -376,7 +376,9 @@ actually resolves through the workspace symlink.
   owner actually changes the assigned `phone` — otherwise the next person to
   verify the new number would silently log into the previous barber's
   account.
-- **Home-visit booking of a specific barber** (added 2026-11-28): a
+- **Home-visit booking of a specific barber** (added 2026-11-28; **picking a
+  specific barber is now home-visit only — see the "no specific barber at
+  the salon" bullet below for why**): a
   customer can pick a named `Staff` member (`POST /bookings` accepts
   `staffId`, already existed) and, if that salon has any
   `HomeServiceArea` rows (`Business.hasHomeService`, presence-only — no
@@ -440,6 +442,57 @@ actually resolves through the workspace symlink.
     adding, caught only by actually looking at the rendered page, not by
     `tsc`/lint/build. **Wrap any money field from the API in `Number(...)`
     before arithmetic, regardless of what its TS type says.**
+- **No specific barber at the salon — home visit only** (added 2026-11-28,
+  founder-reported): picking a named stylist (the "Stylist" selector on
+  `salons/[id]/book/page.tsx`) used to be offered for in-salon bookings too,
+  and it hid a real conflict bug: `SlotPicker` always resolved "Any
+  available" down to one concrete `staffIds[0]` captured from the
+  availability grid at slot-pick time, and the booking page sent that fixed
+  id to `POST /bookings` regardless of location type. Two customers hitting
+  the same displayed slot could both get silently routed to the same named
+  stylist from a stale snapshot and conflict with each other, even though
+  another stylist was genuinely free the whole time — `findAnyAvailableStaff()`
+  in `bookings.service.ts` already exists to decide this correctly, live, at
+  the instant of booking (first `active`+`verified` staff member whose
+  window and no-overlap check passes), but the frontend was bypassing it by
+  always supplying a `staffId`. Fixed: the "Stylist" picker only renders when
+  `homeVisit` is true, and the booking request now omits `staffId` entirely
+  for in-salon bookings (`homeVisit ? selectedSlot.staffId : undefined`),
+  letting the backend's existing any-available logic decide fresh every
+  time — this is the actual fix for the conflict, not just a UI change.
+  `/barbers/[id]`'s "Book this barber" CTA now only offers the specific-
+  barber deep link (`?staffId=&homeVisit=1`) when `staff.homeServiceCapable`;
+  otherwise it links to a plain `/salons/:id/book` with no staffId.
+- **Salon-creation form no longer defaults to a fake location** (fixed
+  2026-11-28, root cause of a founder-reported "travel fee is too high for
+  how close the address is" bug): `owner/page.tsx`'s salon-setup form used to
+  pre-fill `lat`/`lng` with Mumbai's fallback coordinates
+  (`19.076, 72.8777` — the same constant `lib/location.ts`'s
+  `FALLBACK_LOCATION` uses for "no GPS permission" search) and submit them
+  as-is if the owner never tapped "Use my current location" or it failed.
+  The travel-fee formula itself was re-verified correct (live-tested: an
+  address ~1.6 km from a salon's coordinates produced exactly
+  `₹80 + ₹12×1.6 ≈ ₹99`, matching the configured fee) — the real salon just
+  wasn't where its stored coordinates said it was, so every home-visit
+  distance/fee came out wrong relative to the real shop. The form now starts
+  with no location, added a "paste a Google Maps link" fallback (same
+  pattern as `AddressPicker`), and disables "Create listing" until a real
+  lat/lng is set. This only protects *new* salons — fixing an existing
+  salon already stuck at the fallback still requires the owner to re-set it
+  under Manage → Location.
+- **Home-visit confirmation banner** (fixed 2026-11-28): the in-salon
+  "⏰ Please reach on time… slot held 10 minutes" banner used to show on
+  every booking confirmation, including home visits, where it makes no
+  sense (the barber comes to the customer). `salons/[id]/book/page.tsx`'s
+  confirmation screen now branches on `serviceLocationType`: `IN_SALON`
+  keeps that banner, `HOME_SERVICE` shows "🏠 Your barber is on the way —
+  they'll arrive at your address around the scheduled time" instead.
+- **Home Service as its own nav entry, not a home-page banner** (changed
+  2026-11-28): the home-page banner introduced the same day was removed;
+  `MobileTabBar.tsx` now has a 5th tab ("Home visit", positioned next to
+  Search) and `Nav.tsx` has a "🏠 Home visits" desktop link next to Style
+  Finder — matching how Home/Search/Styles/Account are each their own
+  destination rather than being buried in another page.
 - **Owner booking history** (added 2026-11-28): `GET
   /owner/businesses/:id/bookings?page=&limit=` (`BookingsService.findForOwner()`)
   returns every booking for that salon, any status, oldest included,
