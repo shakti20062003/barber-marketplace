@@ -58,14 +58,26 @@ export class OsmImportService {
     try {
       const res = await fetch(process.env.OVERPASS_API_URL || 'https://overpass-api.de/api/interpreter', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
+        headers: {
+          'Content-Type': 'text/plain',
+          // Overpass's usage policy asks for an identifying User-Agent; some
+          // mirrors also reject requests that don't send one.
+          'User-Agent': 'Trimly/1.0 (barber-marketplace admin tool)',
+        },
         body: query,
+        signal: AbortSignal.timeout(30_000),
       });
-      if (!res.ok) throw new Error(`Overpass returned ${res.status}`);
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => '');
+        throw new Error(`Overpass returned ${res.status} ${res.statusText}: ${bodyText.slice(0, 300)}`);
+      }
       json = (await res.json()) as { elements?: OverpassElement[] };
     } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
       this.logger.error('OpenStreetMap import failed', err instanceof Error ? err.stack : err);
-      throw new ServiceUnavailableException('OpenStreetMap lookup failed, try again shortly');
+      // Admin-only route — safe to surface the real reason so a non-technical
+      // founder can report it back without digging through server logs.
+      throw new ServiceUnavailableException(`OpenStreetMap lookup failed: ${detail}`);
     }
 
     const elements = json.elements ?? [];
