@@ -1,4 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { inspect } from 'node:util';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { boundingBox, haversineDistanceKm } from '../../common/geo/haversine.js';
 import type { OsmImportDto } from './dto/osm-import.dto.js';
@@ -73,18 +74,13 @@ export class OsmImportService {
       }
       json = (await res.json()) as { elements?: OverpassElement[] };
     } catch (err) {
-      // Node/undici wraps the real network failure in `.cause` and leaves
-      // `err.message` as the unhelpful literal "fetch failed" — walk the
-      // chain so the admin sees e.g. "getaddrinfo ENOTFOUND overpass-api.de"
-      // instead.
-      const parts: string[] = [];
-      let cur: unknown = err;
-      for (let i = 0; i < 5 && cur instanceof Error; i++) {
-        parts.push(cur.message);
-        cur = (cur as { cause?: unknown }).cause;
-      }
-      const detail = parts.length > 0 ? parts.join(' <- ') : String(err);
-      this.logger.error('OpenStreetMap import failed', err instanceof Error ? err.stack : err);
+      // Node/undici wraps the real network failure in `.cause` (sometimes an
+      // AggregateError with a further `.errors[]`) and leaves `err.message`
+      // as the unhelpful literal "fetch failed". `inspect(..., {depth:10})`
+      // walks all of that — `.cause`, `.errors`, `.code`, `.errno` — so the
+      // admin sees the actual reason instead of just "fetch failed".
+      const detail = inspect(err, { depth: 10, breakLength: 2000 }).replace(/\s+/g, ' ').slice(0, 500);
+      this.logger.error(`OpenStreetMap import failed: ${detail}`);
       // Admin-only route — safe to surface the real reason so a non-technical
       // founder can report it back without digging through server logs.
       throw new ServiceUnavailableException(`OpenStreetMap lookup failed: ${detail}`);
