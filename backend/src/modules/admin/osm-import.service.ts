@@ -70,6 +70,13 @@ export class OsmImportService {
         return;
       }
       const client = url.protocol === 'http:' ? http : https;
+      // Tracks how far the request got, so a timeout can say *where* it hung
+      // instead of just "timed out" — DNS lookup, TCP connect, TLS handshake,
+      // request sent/waiting for a reply, or receiving the body.
+      let phase = 'starting';
+      const t0 = Date.now();
+      const elapsed = () => `${Date.now() - t0}ms`;
+
       const req = client.request(
         url,
         {
@@ -84,6 +91,7 @@ export class OsmImportService {
           timeout: 30_000,
         },
         (res) => {
+          phase = `receiving response (HTTP ${res.statusCode})`;
           const chunks: Buffer[] = [];
           res.on('data', (c: Buffer) => chunks.push(c));
           res.on('end', () => {
@@ -100,9 +108,15 @@ export class OsmImportService {
           });
         },
       );
-      req.on('timeout', () => req.destroy(new Error('Overpass request timed out after 30s')));
+      req.on('socket', (socket) => {
+        phase = `resolving DNS / opening connection (${elapsed()} so far)`;
+        socket.once('lookup', () => (phase = `DNS resolved, connecting (${elapsed()})`));
+        socket.once('connect', () => (phase = `TCP connected, TLS handshake (${elapsed()})`));
+        socket.once('secureConnect', () => (phase = `TLS done, request sent, waiting for reply (${elapsed()})`));
+      });
+      req.on('timeout', () => req.destroy(new Error(`Overpass request timed out after 30s — stuck at: ${phase}`)));
       req.on('error', (err: NodeJS.ErrnoException) => {
-        reject(new Error(`${err.code ?? err.name ?? 'Error'}: ${err.message}`));
+        reject(new Error(`${err.code ?? err.name ?? 'Error'} at [${phase}, ${elapsed()}]: ${err.message}`));
       });
       req.write(body);
       req.end();
