@@ -334,6 +334,14 @@ model Staff {
   userId             String?  @unique
   // "busy until" — set/cleared by the barber from their own dashboard
   engagedUntil       DateTime?
+  // Owner-confirmed identity: photo + consent, required before this staff
+  // member is bookable at all. Defaults false; existing rows are backfilled
+  // true by the migration that adds this column so the live site's current
+  // staff don't suddenly become unbookable.
+  verified             Boolean   @default(false)
+  verifiedAt           DateTime?
+  verificationPhotoUrl String?
+  consentAcceptedAt    DateTime?
 
   business        Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user            User?                  @relation("StaffUser", fields: [userId], references: [id])

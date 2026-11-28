@@ -13,7 +13,14 @@ import {
   type UpdateBusinessDto,
 } from './dto/create-business.dto.js';
 import { createServiceSchema, updateServiceSchema, type CreateServiceDto, type UpdateServiceDto } from './dto/service.dto.js';
-import { createStaffSchema, updateStaffSchema, type CreateStaffDto, type UpdateStaffDto } from './dto/staff.dto.js';
+import {
+  createStaffSchema,
+  updateStaffSchema,
+  verifyStaffSchema,
+  type CreateStaffDto,
+  type UpdateStaffDto,
+  type VerifyStaffDto,
+} from './dto/staff.dto.js';
 import { createMediaSchema, type CreateMediaDto } from './dto/media.dto.js';
 
 @Controller('owner')
@@ -83,6 +90,22 @@ export class OwnerBusinessesController {
     @Body(new ZodValidationPipe(updateStaffSchema)) dto: UpdateStaffDto,
   ) {
     return this.businesses.updateStaff(id, staffId, user.id, dto);
+  }
+
+  @Post('businesses/:id/staff/:staffId/verify')
+  verifyStaff(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('staffId') staffId: string,
+    @Body(new ZodValidationPipe(verifyStaffSchema)) dto: VerifyStaffDto,
+  ) {
+    return this.businesses.verifyStaff(id, staffId, user.id, dto);
+  }
+
+  /** Solo-stylist case: owner links an unlinked staff row straight to their own account. */
+  @Post('businesses/:id/staff/:staffId/link-self')
+  linkStaffToSelf(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Param('staffId') staffId: string) {
+    return this.businesses.linkStaffToSelf(id, staffId, user.id);
   }
 
   @Get('businesses/:id/dashboard')

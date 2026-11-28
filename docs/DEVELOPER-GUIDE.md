@@ -706,6 +706,8 @@ Frontend conventions:
 | `GET /owner/businesses/:id/bookings?page=&limit=` | owner | Full booking history, every status/time, paginated — added 2026-11-28, distinct from `dashboard` above |
 | `POST /owner/businesses/:id/services` · `PATCH …/services/:serviceId` | owner | Services (incl. `imageUrl`, `active`) |
 | `POST /owner/businesses/:id/staff` · `PATCH …/staff/:staffId` | owner | Staff (`PATCH` also accepts `active` — soft delete/restore, added 2026-11-28) |
+| `POST .../staff/:staffId/verify` | owner | `{photoUrl, consentAccepted: true}` — owner confirms barber identity; staff unbookable until this (added 2026-11-28) |
+| `POST .../staff/:staffId/link-self` | owner | Solo-stylist case: links + auto-verifies the owner's own account, no OTP (added 2026-11-28) |
 | `POST /owner/businesses/:id/media` · `DELETE …/media/:mediaId` | owner | Salon photos (URL or uploaded data URL) |
 | `GET /admin/stats` | admin | Tile counts |
 | `GET /admin/businesses?status=PENDING\|VERIFIED\|REJECTED` | admin | Salons by status |

@@ -83,6 +83,7 @@ export interface Staff {
   photoUrl: string | null;
   averageRating: number | null;
   homeServiceCapable?: boolean;
+  verified: boolean;
 }
 
 /** Staff row as the owning salon's own owner sees it (Manage → staff list). */
@@ -90,6 +91,7 @@ export interface OwnerStaff extends Staff {
   active: boolean;
   phone: string | null;
   hasLogin: boolean;
+  verifiedAt: string | null;
 }
 
 export interface PortfolioMedia {

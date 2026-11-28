@@ -15,6 +15,7 @@ import { createHash, randomInt } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { REDIS_CLIENT } from '../../common/redis/redis.module.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { PushService } from '../../common/push/push.service.js';
 import type { SendOtpDto, VerifyOtpDto, VerifyStaffOtpDto } from './dto/otp.dto.js';
 import { GoogleIdTokenVerifier, GoogleTokenError } from './google-id-token.js';
 import type { User } from 'database';
@@ -43,6 +44,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly push: PushService,
   ) {}
 
   // ---- Which login methods are on --------------------------------------
@@ -339,6 +341,25 @@ export class AuthService {
         throw err;
       }
       await this.prisma.staff.update({ where: { id: staff.id }, data: { userId: user.id } });
+
+      if (!staff.verified) {
+        try {
+          const business = await this.prisma.business.findUnique({
+            where: { id: staff.businessId },
+            select: { ownerUserId: true },
+          });
+          if (business) {
+            this.push.notifyUser(business.ownerUserId, {
+              title: '🪪 New barber logged in',
+              body: `${staff.name} needs verification before they can be booked`,
+              url: '/owner/manage',
+              tag: `staff-verify-${staff.id}`,
+            });
+          }
+        } catch {
+          /* never block login */
+        }
+      }
     }
 
     return this.issue(user);

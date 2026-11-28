@@ -411,6 +411,32 @@ actually resolves through the workspace symlink.
   `window.confirm()` — besides being a bad mobile pattern, a native dialog
   blocks the whole page and broke Claude-in-Chrome browser automation
   mid-verification (CDP input stops responding while a JS dialog is open).
+- **Barber identity verification** (added 2026-11-28): a staff member is
+  **not bookable at all** (`Staff.verified = false`) until the owner
+  personally confirms their identity — `POST
+  .../staff/:staffId/verify {photoUrl, consentAccepted: true}` sets
+  `verified`/`verifiedAt`/`verificationPhotoUrl`/`consentAcceptedAt`. This
+  reverses the earlier "deliberately no new ID verification" Phase 2
+  decision — the founder explicitly asked for it afterward, now scoped to
+  barbers generally, not just home-visit. Enforced everywhere a staff
+  member becomes bookable: `findAnyAvailableStaff`, the explicit-`staffId`
+  path in `bookings.service.ts`'s `create()` (which now also checks
+  `active` for the first time — a real pre-existing gap, since an
+  inactive/removed staff member was never checked there before), the
+  availability grid, and the two public staff-listing endpoints
+  (`findById`'s `staff` list, `findStaffById`). A migration backfills all
+  pre-existing `Staff` rows to `verified = true` so the live site's current
+  staff don't suddenly become unbookable; only staff added from now on
+  start unverified, and seed data is pre-verified. **Owner-as-barber**
+  (solo stylist) is a separate case: an owner's own phone can't go through
+  barber-OTP (it's already tied to their OWNER account — phone is globally
+  unique per `User`), so `POST .../staff/:staffId/link-self` links
+  `Staff.userId` straight to the owner's own account and auto-verifies with
+  no OTP/photo/consent — there's no one else to verify. `auth.service.ts`'s
+  `verifyStaffOtp()` pushes the owner on a barber's first login if still
+  unverified, prompting them to the new `/owner/manage/verify/[staffId]`
+  page (camera/upload via the same `fileToResizedDataUrl` pattern as other
+  photos, plus a required consent checkbox).
 - **Admin console**: every stat tile on `/admin` is clickable and loads its
   list: `GET /admin/businesses?status=PENDING|VERIFIED|REJECTED`,
   `GET /admin/users?role=CUSTOMER|OWNER` and `GET /admin/bookings` (latest 200).

@@ -5,7 +5,7 @@ import { boundingBox, haversineDistanceKm } from '../../common/geo/haversine.js'
 import type { SearchBusinessesDto } from './dto/search-businesses.dto.js';
 import type { CreateBusinessDto, UpdateBusinessDto } from './dto/create-business.dto.js';
 import type { CreateServiceDto, UpdateServiceDto } from './dto/service.dto.js';
-import type { CreateStaffDto, UpdateStaffDto } from './dto/staff.dto.js';
+import type { CreateStaffDto, UpdateStaffDto, VerifyStaffDto } from './dto/staff.dto.js';
 import type { AvailabilityQueryDto } from './dto/availability-query.dto.js';
 import type { CreateMediaDto } from './dto/media.dto.js';
 import { computeAchievements, earnedBadges } from './achievements.js';
@@ -154,7 +154,7 @@ export class BusinessesService {
         trustBadges: true,
         services: { where: { active: true } },
         staff: {
-          where: { active: true },
+          where: { active: true, verified: true },
           include: { certifications: true },
         },
         reviews: {
@@ -195,7 +195,7 @@ export class BusinessesService {
         portfolioMedia: true,
       },
     });
-    if (!staff || !staff.active || staff.business.verificationStatus !== 'VERIFIED') {
+    if (!staff || !staff.active || !staff.verified || staff.business.verificationStatus !== 'VERIFIED') {
       throw new NotFoundException('Staff member not found');
     }
     // phone/userId/engagedUntil are a barber's own login details, never public.
@@ -310,6 +310,43 @@ export class BusinessesService {
     });
   }
 
+  /**
+   * Owner personally confirms a barber's identity (photo + consent) before
+   * they're bookable at all. Idempotent — re-running it (e.g. to replace
+   * the photo) is allowed.
+   */
+  async verifyStaff(businessId: string, staffId: string, ownerUserId: string, dto: VerifyStaffDto) {
+    await this.assertOwnership(businessId, ownerUserId);
+    const existing = await this.prisma.staff.findUnique({ where: { id: staffId } });
+    if (!existing || existing.businessId !== businessId) throw new NotFoundException('Staff member not found');
+    return this.prisma.staff.update({
+      where: { id: staffId },
+      data: {
+        verified: true,
+        verifiedAt: new Date(),
+        verificationPhotoUrl: dto.photoUrl,
+        consentAcceptedAt: new Date(),
+      },
+    });
+  }
+
+  /**
+   * Solo-stylist case: the owner is also the barber. Their own phone can't
+   * go through the normal barber-OTP flow (it's already tied to their OWNER
+   * account — phone is globally unique per User), and there's no one else
+   * to verify, so this links + verifies in one step with no OTP/photo/consent.
+   */
+  async linkStaffToSelf(businessId: string, staffId: string, ownerUserId: string) {
+    await this.assertOwnership(businessId, ownerUserId);
+    const existing = await this.prisma.staff.findUnique({ where: { id: staffId } });
+    if (!existing || existing.businessId !== businessId) throw new NotFoundException('Staff member not found');
+    if (existing.userId) throw new ConflictException('This staff member is already linked to an account');
+    return this.prisma.staff.update({
+      where: { id: staffId },
+      data: { userId: ownerUserId, verified: true, verifiedAt: new Date() },
+    });
+  }
+
   async addMedia(businessId: string, ownerUserId: string, dto: CreateMediaDto) {
     await this.assertOwnership(businessId, ownerUserId);
     const count = await this.prisma.businessMedia.count({ where: { businessId } });
@@ -352,6 +389,7 @@ export class BusinessesService {
       where: {
         businessId,
         active: true,
+        verified: true,
         ...(query.staffId ? { id: query.staffId } : {}),
         ...(query.homeService ? { homeServiceCapable: true } : {}),
       },

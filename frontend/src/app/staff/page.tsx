@@ -177,6 +177,12 @@ export default function StaffDashboardPage() {
 
       {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-600">{error}</p>}
 
+      {!me.verified && (
+        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
+          Pending verification — ask your salon owner to verify you before you can be booked by customers.
+        </p>
+      )}
+
       <Section title="Status">
         <p className="mb-3 text-sm">
           {isEngaged ? (

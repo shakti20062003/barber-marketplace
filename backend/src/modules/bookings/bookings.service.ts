@@ -164,7 +164,12 @@ export class BookingsService {
     requireHomeServiceCapable = false,
   ): Promise<string | null> {
     const staffList = await this.prisma.staff.findMany({
-      where: { businessId, active: true, ...(requireHomeServiceCapable ? { homeServiceCapable: true } : {}) },
+      where: {
+        businessId,
+        active: true,
+        verified: true,
+        ...(requireHomeServiceCapable ? { homeServiceCapable: true } : {}),
+      },
     });
     for (const staff of staffList) {
       if (await this.staffAvailableForSlot(staff.id, slotStart, slotEnd)) return staff.id;
@@ -241,11 +246,12 @@ export class BookingsService {
 
     try {
       if (staffId) {
-        if (dto.serviceLocationType === 'HOME_SERVICE') {
-          const chosen = await this.prisma.staff.findUnique({ where: { id: staffId } });
-          if (!chosen || !chosen.homeServiceCapable) {
-            throw new ConflictException('This stylist does not offer home visits');
-          }
+        const chosen = await this.prisma.staff.findUnique({ where: { id: staffId } });
+        if (!chosen || !chosen.active || !chosen.verified) {
+          throw new ConflictException('This staff member is not available for booking');
+        }
+        if (dto.serviceLocationType === 'HOME_SERVICE' && !chosen.homeServiceCapable) {
+          throw new ConflictException('This stylist does not offer home visits');
         }
         const available = await this.staffAvailableForSlot(staffId, slotStart, slotEnd);
         if (!available) throw new ConflictException('This staff member is not available for that slot');

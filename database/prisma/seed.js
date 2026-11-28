@@ -457,6 +457,10 @@ async function main() {
           experienceYears: s.experienceYears,
           specializations: s.specializations,
           languages: s.languages,
+          // Fictional seed data — pre-verified so demo salons are bookable
+          // out of the box, same as their VERIFIED businesses above.
+          verified: true,
+          verifiedAt: new Date(),
         },
       });
       // No per-stylist shift hours: stylists follow the salon's opening hours

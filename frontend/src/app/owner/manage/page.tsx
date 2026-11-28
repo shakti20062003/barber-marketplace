@@ -262,7 +262,8 @@ export default function OwnerManagePage() {
     | 'staffPhoto'
     | 'staffPhone'
     | 'staffEdit'
-    | 'staffActive';
+    | 'staffActive'
+    | 'staffLinkSelf';
   const [busy, setBusy] = useState<BusyAction | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const [location, setLocation] = useState<{ lat: string; lng: string; address: string }>({ lat: '', lng: '', address: '' });
@@ -476,6 +477,21 @@ export default function OwnerManagePage() {
       reload(business.id, token);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save that phone number');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Solo-stylist case: owner links an unlinked staff row straight to their own account (no OTP). */
+  async function linkStaffToSelf(staffId: string) {
+    if (!token || !business) return;
+    setBusy('staffLinkSelf');
+    setError(null);
+    try {
+      await apiFetch(`/owner/businesses/${business.id}/staff/${staffId}/link-self`, { method: 'POST', token });
+      reload(business.id, token);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not link that staff member to your account');
     } finally {
       setBusy(null);
     }
@@ -840,7 +856,23 @@ export default function OwnerManagePage() {
                 >
                   {s.hasLogin ? '✓ Linked' : 'Not linked yet'}
                 </span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    s.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                  }`}
+                >
+                  {s.verified ? '✓ Verified' : 'Pending verification'}
+                </span>
               </div>
+
+              {!s.verified && (
+                <Link
+                  href={`/owner/manage/verify/${s.id}`}
+                  className="block rounded-lg border border-amber-200 bg-amber-50 py-1.5 text-center text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  Verify {s.name} — not bookable until verified
+                </Link>
+              )}
 
               {editingStaffId === s.id ? (
                 <div className="space-y-2 rounded-lg border border-border bg-brand-tint/30 p-2">
@@ -913,6 +945,15 @@ export default function OwnerManagePage() {
                     Save phone
                   </button>
                 </div>
+              )}
+              {!s.hasLogin && (
+                <button
+                  onClick={() => linkStaffToSelf(s.id)}
+                  disabled={busy === 'staffLinkSelf'}
+                  className="w-full rounded-lg border border-border py-1.5 text-xs font-semibold hover:bg-brand-tint disabled:opacity-50"
+                >
+                  This is me — I&apos;m the one cutting hair, link to my own account
+                </button>
               )}
 
               {editingStaffId !== s.id && confirmRemoveStaffId !== s.id && (

@@ -7,6 +7,50 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-28 (5) — Barber identity verification
+
+Founder wants barbers to only become bookable after the salon owner
+personally confirms their identity (photo + consent form), reversing the
+earlier Phase 2 "deliberately no new ID verification" decision — now scoped
+to barbers generally, not just home-visit. Also fixed the owner-is-the-barber
+case, which was actually broken before this (owner's phone already belongs
+to their OWNER account, so barber-OTP login rejected it as a duplicate).
+
+Confirmed with founder before building: (1) unverified barbers are a hard
+gate — not bookable at all until verified, not just a cosmetic badge;
+(2) owner-as-barber gets a one-click "This is me" link with no OTP/photo
+needed, auto-verified immediately.
+
+Shipped:
+- `Staff.verified`/`verifiedAt`/`verificationPhotoUrl`/`consentAcceptedAt`
+  (migration backfills all pre-existing rows to `verified = true` so the
+  live site's current staff — founder's real salon + 12 demo salons — don't
+  suddenly become unbookable; only staff added from now on start
+  unverified). Seed script's dummy staff are also pre-verified.
+- `POST /owner/businesses/:id/staff/:staffId/verify` (photo + consent) and
+  `.../link-self` (owner-as-barber, no OTP).
+- Gate enforced in `findAnyAvailableStaff`, the explicit-`staffId` booking
+  path (which also now checks `active` for the first time — a real
+  pre-existing gap), the availability grid, and both public staff-listing
+  endpoints (`findById`, `findStaffById`).
+- Push to the owner when a new barber first logs in, prompting verification.
+- New owner-only `/owner/manage/verify/[staffId]` page (camera/upload +
+  consent checkbox); pills on Manage, `/staff` dashboard banner, and a
+  "✓ Verified" badge on the public barber profile.
+
+Verified via a scripted API run (not a vitest suite — this codebase's vitest
+specs are pure-logic unit tests with no DB-backed test harness, consistent
+with existing patterns): unverified staff hidden from public listings and
+availability, explicit-staffId booking rejected until verified, verify
+endpoint flips it and immediately unlocks booking, link-self auto-verifies
+and rejects a second attempt, barber-OTP login still works and doesn't
+block on the new push. Pre-existing seeded staff confirmed backfilled as
+verified. `tsc`/lint/build clean both sides. **Not done this round:** a
+browser click-through of the new `/owner/manage/verify/[staffId]` page UI
+itself (session hit its usage limit) — the photo-upload + consent form
+flow is implemented per the same patterns as the rest of Manage but hasn't
+been clicked through in a real browser yet.
+
 ## 2026-11-28 (4) — Founder bug reports after trying Phase 2 for real
 
 Founder tested Phase 2 (previous entry) and reported four issues in one

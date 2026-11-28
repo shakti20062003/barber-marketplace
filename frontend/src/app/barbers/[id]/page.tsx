@@ -52,6 +52,11 @@ export default async function Page(props: PageProps<'/barbers/[id]'>) {
         </div>
 
         <div className="mt-2 flex flex-wrap gap-1">
+          {staff.verified && (
+            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+              ✓ Verified
+            </span>
+          )}
           {staff.business.trustBadges.map((b) => {
             const style = BADGE_STYLE[b.badgeType] ?? { label: b.badgeType.replace('_', ' '), className: 'bg-neutral-100 text-muted' };
             return (
