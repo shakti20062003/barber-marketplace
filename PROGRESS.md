@@ -7,6 +7,78 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-29 (10) — Real online payment (Razorpay) for bookings + working Plus/Pro/Premium checkout
+
+Founder ask: "lets build payonline feature and get plus get pro get
+premium after clicking them." Two scope decisions confirmed with the
+founder first: (1) build against the founder's own free Razorpay
+**test-mode** keys — I never create accounts or enter credentials on
+their behalf, so this only works once the founder signs up themselves and
+pastes `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`/`RAZORPAY_WEBHOOK_SECRET`
+into Render (or a local `.env`); until then it degrades gracefully to
+today's "coming soon" behavior; (2) membership checkout is "charge +
+record tier only" this round — Pro/Premium get no feature differences yet
+(explicitly deferred), and it's a one-time charge per 30-day period, not
+real recurring Razorpay Subscriptions/UPI Autopay billing.
+
+Backend: new `common/razorpay/razorpay.service.ts` (hand-rolled Orders API
+client using core `https`, same pattern as the OSM importer's
+`postOverpass` — no SDK, no new dependency), `@Global()`
+`RazorpayModule`. `bookings.service.ts`'s `assertPaymentMethodAvailable()`
+stub is gone — `PAY_NOW` now creates a real Razorpay order right after the
+booking/payment rows, rolling both back (slot lock released, booking
+deleted) if order creation fails so a dead `PENDING` booking never holds a
+slot forever. New `GET /bookings/:id/status` for the frontend to poll
+after Checkout succeeds, while the webhook confirms asynchronously. New
+`MembershipTier` enum + `CustomerProfile.membershipTier`/
+`membershipExpiresAt` + `MembershipPurchase` model (migration
+`20261128195838_add_memberships`); new `memberships` module (`POST
+/memberships/checkout`, `GET /memberships/me`), modeled on `addresses`.
+The existing Razorpay webhook handler (`payments.service.ts`,
+signature verification was already real) now also resolves a
+`MembershipPurchase` by `providerOrderId` on `payment.captured` and sets
+the tier + a 30-day expiry. New `@Public() GET /payments/config` returns
+`{keyId}` (publishable key only, `null` = not configured) so the frontend
+never has to guess.
+
+Frontend: new `lib/razorpay.ts` (Checkout widget loaded from Razorpay's
+CDN at runtime, same principle as the Style Finder's MediaPipe loader —
+nothing bundled). Booking page's "Pay online" button and
+`PricingSection`'s "Get Pro"/"Get Premium" buttons both check
+`GET /payments/config` and show a graceful disabled/explanatory state
+when unset, or open real Checkout when configured. "Get Plus" (free) is
+unchanged. `PricingSection` now also shows "Current plan" once
+`GET /memberships/me` confirms a paid tier.
+
+Verified end-to-end with real (fake-key) Razorpay API calls against the
+live local dev stack, not just type-checking: backend build/lint/test
+(38 tests) clean, frontend lint/`tsc`/`next build` clean, boot smoke-test
+confirmed clean DI + all new routes mapped
+(`/bookings/:id/status`, `/payments/config`, `/memberships/me`,
+`/memberships/checkout`). Confirmed the real **unconfigured** state in a
+browser first (today's actual starting state — no Razorpay env vars set
+anywhere yet): `GET /payments/config` → `{keyId:null}`, booking page's Pay
+online stayed disabled, Pro/Premium showed "Payments aren't set up yet".
+Then temporarily set fake `RAZORPAY_KEY_ID`/`SECRET` locally (never
+committed) to prove the **configured** path actually calls the real
+Razorpay API end-to-end: both a real booking checkout and a membership
+checkout correctly got Razorpay's real `HTTP 401 Authentication failed`
+back (expected — fake key) and surfaced it as a clean on-page message
+instead of crashing; confirmed via direct DB query that no orphaned
+`PENDING` booking or `MembershipPurchase` row was left behind either
+time, proving the rollback-on-order-failure logic works. Reverted to the
+real empty keys afterward and restarted the dev server to leave the repo
+in its true starting state.
+
+Founder still needs to do, separately (I can't do this for them): sign up
+at razorpay.com (free), switch to Test Mode, generate test API keys under
+Settings → API Keys, and add `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` (and
+later `RAZORPAY_WEBHOOK_SECRET` once a webhook is registered against the
+live Render backend URL) in the Render dashboard — the feature turns on
+automatically with no further code changes once those are set.
+
+---
+
 ## 2026-11-29 (9) — Fixed and confirmed live: OSM import was failing on the real site
 
 Founder tried the OSM import panel on the live site right after it shipped

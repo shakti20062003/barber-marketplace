@@ -151,6 +151,7 @@ model User {
   auditLogs       AuditLog[]         @relation("AuditActor")
   referralsMade   Referral[]         @relation("Referrer")
   referralsReceived Referral[]       @relation("Referred")
+  membershipPurchases MembershipPurchase[]
 
   @@index([role])
   @@map("users")
@@ -163,11 +164,39 @@ model CustomerProfile {
   reliabilityScore     Decimal  @default(100) @db.Decimal(5, 2)
   noShowCountRolling   Int      @default(0)
   requiresPrepayment   Boolean  @default(false)
+  // Set by the Razorpay webhook once a MembershipPurchase is paid. A
+  // one-time charge per period, not real recurring auto-billing — the
+  // customer buys again once membershipExpiresAt passes.
+  membershipTier       MembershipTier?
+  membershipExpiresAt  DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([reliabilityScore])
   @@map("customer_profiles")
+}
+
+enum MembershipTier {
+  PRO
+  PREMIUM
+}
+
+// One row per membership purchase attempt (mirrors Payment's shape).
+// Plus isn't here — it's free, not a stored/paid tier.
+model MembershipPurchase {
+  id              String        @id @default(uuid())
+  userId          String
+  tier            MembershipTier
+  amount          Decimal       @db.Decimal(10, 2)
+  provider        String        @default("razorpay")
+  providerOrderId String?       @unique
+  status          PaymentStatus @default(CREATED)
+  createdAt       DateTime      @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("membership_purchases")
 }
 
 // supports multiple saved addresses for home service

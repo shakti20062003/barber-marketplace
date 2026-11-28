@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getStoredUser } from '@/lib/auth-client';
-import type { CurrentUser } from '@/lib/types';
+import { useRouter } from 'next/navigation';
+import { apiFetch, ApiError } from '@/lib/api';
+import { getStoredUser, getToken } from '@/lib/auth-client';
+import { loadRazorpayCheckout, openRazorpayCheckout } from '@/lib/razorpay';
+import type { CurrentUser, MembershipCheckoutResult, MembershipInfo, MembershipTier, PaymentsConfig } from '@/lib/types';
 
 type Audience = 'customer' | 'owner';
 
@@ -40,6 +43,9 @@ const CUSTOMER_TIERS: Tier[] = [
   },
 ];
 
+// Paid tiers only — Plus is free and never goes through checkout.
+const PAID_TIER_BY_NAME: Record<string, MembershipTier> = { Pro: 'PRO', Premium: 'PREMIUM' };
+
 const OWNER_TIERS: Tier[] = [
   {
     name: 'Free',
@@ -72,8 +78,13 @@ const OWNER_TIERS: Tier[] = [
  * lands on the home page without an account yet.
  */
 export default function PricingSection() {
+  const router = useRouter();
   const [audience, setAudience] = useState<Audience>('customer');
   const [clicked, setClicked] = useState<string | null>(null);
+  const [razorpayKeyId, setRazorpayKeyId] = useState<string | null>(null);
+  const [membership, setMembership] = useState<MembershipInfo | null>(null);
+  const [checkoutBusyTier, setCheckoutBusyTier] = useState<string | null>(null);
+  const [noteOverride, setNoteOverride] = useState<{ key: string; text: string } | null>(null);
 
   useEffect(() => {
     const user = getStoredUser<CurrentUser>();
@@ -81,9 +92,77 @@ export default function PricingSection() {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setAudience('owner');
     }
+    if (!user || user.role === 'CUSTOMER') {
+      apiFetch<PaymentsConfig>('/payments/config')
+        .then((c) => setRazorpayKeyId(c.keyId))
+        .catch(() => setRazorpayKeyId(null));
+      const token = getToken();
+      if (token) {
+        apiFetch<MembershipInfo | null>('/memberships/me', { token })
+          .then(setMembership)
+          .catch(() => setMembership(null));
+      }
+    }
   }, []);
 
   const tiers = audience === 'customer' ? CUSTOMER_TIERS : OWNER_TIERS;
+
+  async function handleTierClick(tier: Tier) {
+    const key = `${audience}-${tier.name}`;
+    const paidTier = PAID_TIER_BY_NAME[tier.name];
+    if (!paidTier) {
+      // Plus (free) and every owner tier: just reveal the existing static note.
+      setClicked(key);
+      return;
+    }
+
+    const token = getToken();
+    if (!token) {
+      router.push('/login?next=/');
+      return;
+    }
+    if (!razorpayKeyId) {
+      setClicked(key);
+      setNoteOverride({ key, text: "Payments aren't set up yet — check back soon." });
+      return;
+    }
+
+    setClicked(key);
+    setCheckoutBusyTier(tier.name);
+    setNoteOverride(null);
+    try {
+      const result = await apiFetch<MembershipCheckoutResult>('/memberships/checkout', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ tier: paidTier }),
+      });
+      await loadRazorpayCheckout();
+      openRazorpayCheckout({
+        keyId: result.razorpayKeyId ?? razorpayKeyId,
+        orderId: result.razorpayOrderId,
+        amountRupees: result.amount,
+        name: 'Trimly',
+        description: `${tier.name} membership`,
+        onSuccess: async () => {
+          for (let i = 0; i < 7; i++) {
+            const current = await apiFetch<MembershipInfo | null>('/memberships/me', { token });
+            if (current?.tier === paidTier) {
+              setMembership(current);
+              setCheckoutBusyTier(null);
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+          setNoteOverride({ key, text: 'Payment received — confirming your membership, check back shortly.' });
+          setCheckoutBusyTier(null);
+        },
+        onDismiss: () => setCheckoutBusyTier(null),
+      });
+    } catch (err) {
+      setNoteOverride({ key, text: err instanceof ApiError ? err.message : 'Could not start checkout. Try again.' });
+      setCheckoutBusyTier(null);
+    }
+  }
 
   return (
     <section className="mx-auto w-full max-w-5xl px-4 py-10">
@@ -93,39 +172,54 @@ export default function PricingSection() {
         </h2>
         <p className="mx-auto mt-1 max-w-md text-sm text-muted">
           {audience === 'customer'
-            ? "A preview of what's coming — nothing is charged today."
+            ? razorpayKeyId
+              ? 'Plus is free. Pro and Premium are real paid memberships.'
+              : "A preview of what's coming — nothing is charged today."
             : 'Built for salons, with no cost to get started.'}
         </p>
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        {tiers.map((tier) => (
-          <div
-            key={tier.name}
-            className={`flex flex-col rounded-2xl border p-5 shadow-premium ${
-              tier.highlight ? 'border-brand bg-gradient-to-br from-brand-tint to-accent-tint' : 'border-border bg-surface'
-            }`}
-          >
-            <h3 className="text-base font-bold">{tier.name}</h3>
-            <p className="mt-1 text-2xl font-extrabold">{tier.price}</p>
-            <ul className="mt-3 flex-1 space-y-1.5 text-sm text-muted">
-              {tier.bullets.map((b) => (
-                <li key={b} className="flex gap-1.5">
-                  <span aria-hidden>✓</span>
-                  {b}
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={() => setClicked(`${audience}-${tier.name}`)}
-              className="mt-4 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-brand-foreground hover:bg-brand-dark"
+        {tiers.map((tier) => {
+          const key = `${audience}-${tier.name}`;
+          const paidTier = PAID_TIER_BY_NAME[tier.name];
+          const isCurrentPlan = paidTier && membership?.tier === paidTier;
+          const isBusy = checkoutBusyTier === tier.name;
+          // Pro/Premium now go through real Razorpay checkout once
+          // configured — the static "nothing is charged today" copy no
+          // longer applies then.
+          const note = paidTier && razorpayKeyId ? 'Real checkout via Razorpay — this will charge you.' : tier.note;
+          return (
+            <div
+              key={tier.name}
+              className={`flex flex-col rounded-2xl border p-5 shadow-premium ${
+                tier.highlight ? 'border-brand bg-gradient-to-br from-brand-tint to-accent-tint' : 'border-border bg-surface'
+              }`}
             >
-              {tier.cta}
-            </button>
-            {clicked === `${audience}-${tier.name}` && <p className="mt-2 text-xs text-accent">{tier.note}</p>}
-          </div>
-        ))}
+              <h3 className="text-base font-bold">{tier.name}</h3>
+              <p className="mt-1 text-2xl font-extrabold">{tier.price}</p>
+              <ul className="mt-3 flex-1 space-y-1.5 text-sm text-muted">
+                {tier.bullets.map((b) => (
+                  <li key={b} className="flex gap-1.5">
+                    <span aria-hidden>✓</span>
+                    {b}
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                disabled={isCurrentPlan || isBusy}
+                onClick={() => handleTierClick(tier)}
+                className="mt-4 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-brand-foreground hover:bg-brand-dark disabled:opacity-60"
+              >
+                {isCurrentPlan ? 'Current plan' : isBusy ? 'Opening checkout…' : tier.cta}
+              </button>
+              {clicked === key && (
+                <p className="mt-2 text-xs text-accent">{noteOverride?.key === key ? noteOverride.text : note}</p>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

@@ -299,10 +299,30 @@ actually resolves through the workspace symlink.
     `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN` and `EXOTEL_CALLER_ID`; without
     them it returns a friendly 503 rather than ever exposing a number. The
     owner dashboard deliberately no longer includes customer phone numbers.
-  - **PAY_NOW is rejected** (`assertPaymentMethodAvailable`) and the UI
-    shows "Pay online — coming soon", because Razorpay order creation is
-    still a stub and a PAY_NOW booking would sit PENDING holding the slot.
-    Remove both once payments are live.
+  - **Online payment (Razorpay), added 2026-11-29**: `PAY_NOW` creates a
+    real Razorpay order via `common/razorpay/razorpay.service.ts` (hand-
+    rolled Orders API client over core `https`, same pattern as the OSM
+    importer's `postOverpass` — no SDK, no new dependency) right after the
+    booking/payment rows are created inside `create()`. If order creation
+    fails, both are rolled back (slot lock released, booking deleted) so a
+    dead `PENDING` booking never holds a slot forever. `RazorpayService`
+    is `@Global()`; `isConfigured()` gates `PAY_NOW` the same way masked
+    calling is gated by Exotel env vars — unset `RAZORPAY_KEY_ID`/
+    `RAZORPAY_KEY_SECRET` means `PAY_NOW` is still rejected and the UI
+    still shows "Pay online — coming soon", exactly as before this date.
+    `GET /payments/config` (`@Public()`, `payments.controller.ts`'s
+    `PaymentsConfigController`) returns `{keyId: string | null}` — the
+    publishable key only, never the secret — so the frontend never has to
+    guess whether checkout will work. `GET /bookings/:id/status` lets the
+    frontend poll a booking's status right after Checkout succeeds, since
+    the existing webhook handler (`payments.service.ts`) confirms it
+    asynchronously, same as before. Frontend Checkout widget is loaded at
+    runtime from Razorpay's own CDN (`frontend/src/lib/razorpay.ts`) —
+    same principle as the Style Finder's MediaPipe loader, nothing
+    bundled or added to the lockfile. The founder must create their own
+    free Razorpay account and test-mode keys themselves (never done on
+    their behalf) and add them in the Render dashboard — the feature turns
+    on with no further code changes once set.
   - **Pre-visit reminder push** (added 2026-11-22, FR-10.1: T-24h, T-1h —
     "your appointment is coming up", like a calendar reminder):
     `BookingRemindersService` (`modules/bookings/booking-reminders.service.ts`)
@@ -727,11 +747,19 @@ actually resolves through the workspace symlink.
   reads `getStoredUser<CurrentUser>()` the same way `Nav.tsx` does; `OWNER`/
   `STAFF`/`ADMIN` see the salon tiers, everyone else (incl. logged-out
   visitors) sees the customer tiers. Customer tiers (Plus/Pro/Premium) are
-  new/illustrative, footnoted "nothing is charged today"; owner tiers reuse
-  the real `PlanTier` names + `docs/BUSINESS-BRIEF.md` §5b numbers verbatim.
-  Every button is a presentational stub (inline "Launching soon" note, fires
-  no request) since no customer membership backend model exists — don't wire
-  it to a real endpoint without building that model first.
+  new/illustrative; owner tiers reuse the real `PlanTier` names +
+  `docs/BUSINESS-BRIEF.md` §5b numbers verbatim and are still presentational
+  stubs (no owner membership billing exists).
+  **Pro/Premium checkout is real, added 2026-11-29**: "Get Pro"/"Get
+  Premium" call `POST /memberships/checkout`, open real Razorpay Checkout,
+  then poll `GET /memberships/me` until the webhook confirms it, same
+  pattern as the booking page's pay-online flow. Button/note both check
+  `GET /payments/config` first and fall back to the original static
+  "Launching soon" note when Razorpay isn't configured yet. "Get Plus"
+  (free) is untouched — no payment, no backend call, just the static note.
+  Prices are hardcoded in `memberships.service.ts`'s `TIER_PRICE_RUPEES`
+  to match this component's copy exactly (₹99/₹199) — there's no shared
+  source of truth, so keep both in sync if either changes.
 - **Post-login routing is role-based, not a flat `/`.** Customers land on
   `/account` (profile + booking history, `src/app/account/page.tsx`);
   owners land on `/owner` (salon setup / dashboard, with a link through to
@@ -794,9 +822,16 @@ actually resolves through the workspace symlink.
 
 TODO-commented at their call sites (search `TODO` in `backend/src`):
 
-- **Online payments**: Razorpay webhook signature verification is real;
-  order creation is a placeholder. PAY_NOW is rejected (UI and API) until
-  it's live. Pay at shop only.
+- **Online payments (Razorpay)**: fully wired end-to-end as of 2026-11-29
+  (booking `PAY_NOW` + membership checkout, see "Booking state machine"
+  and "Pricing section" above) but **not live yet in production** — it's
+  gated entirely on the founder adding their own real
+  `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`/`RAZORPAY_WEBHOOK_SECRET` to
+  Render (I never create the account or enter credentials myself). Until
+  then `GET /payments/config` returns `keyId: null` and both "Pay online"
+  and "Get Pro"/"Get Premium" show their graceful "not set up yet" states.
+  One-time charge per 30-day period, not real recurring Razorpay
+  Subscriptions/UPI Autopay billing (a deliberately smaller scope call).
 - **SMS**: none. Phone-OTP login is test-only (code shown on screen) and is
   **off in production** (`PHONE_LOGIN=off`). Profile phone numbers are
   unverified until SMS exists.

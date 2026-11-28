@@ -30,6 +30,12 @@ export class BookingsController {
     return this.bookings.findForCustomer(user.id);
   }
 
+  @Get(':id/status')
+  @Roles('CUSTOMER')
+  findStatus(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.bookings.findStatus(user.id, id);
+  }
+
   @Post()
   @Roles('CUSTOMER')
   @RateLimit({ name: 'booking-create', limit: 10, windowSeconds: 3600, by: 'user' })

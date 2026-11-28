@@ -75,6 +75,15 @@ services:
         sync: false
       - key: EXOTEL_CALLER_ID
         sync: false
+      # Online payment (Razorpay). Fill these in the Render dashboard with
+      # your own free test-mode keys to enable "Pay online" bookings and
+      # the membership checkout; without them both show "coming soon".
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: SEARCH_WEIGHT_DISTANCE
         value: 0.4
       - key: SEARCH_WEIGHT_RATING

@@ -326,6 +326,33 @@ export interface StaffMe extends Staff {
   portfolioMedia: PortfolioMedia[];
 }
 
+/** GET /payments/config — null keyId means Razorpay isn't configured yet. */
+export interface PaymentsConfig {
+  keyId: string | null;
+}
+
+/** GET /bookings/:id/status — poll target after a Razorpay Checkout success. */
+export interface BookingStatusResponse {
+  status: BookingStatus;
+  paymentStatus: 'CREATED' | 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | null;
+}
+
+export type MembershipTier = 'PRO' | 'PREMIUM';
+
+/** GET /memberships/me — null means no active membership. */
+export interface MembershipInfo {
+  tier: MembershipTier;
+  expiresAt: string;
+}
+
+/** POST /memberships/checkout */
+export interface MembershipCheckoutResult {
+  purchaseId: string;
+  razorpayOrderId: string;
+  razorpayKeyId: string | null;
+  amount: number;
+}
+
 /** GET /staff/me/bookings — a thin view of a barber's own bookings. */
 export interface StaffBooking {
   id: string;

@@ -6,9 +6,14 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch, ApiError } from '@/lib/api';
 import { getToken } from '@/lib/auth-client';
 import { formatHhmm, formatTime } from '@/lib/image';
+import { loadRazorpayCheckout, openRazorpayCheckout } from '@/lib/razorpay';
 import SlotPicker from '@/components/SlotPicker';
 import AddressPicker from '@/components/AddressPicker';
-import type { Address, BusinessDetail, HomeServiceQuote } from '@/lib/types';
+import type { Address, BookingStatusResponse, BusinessDetail, HomeServiceQuote, PaymentsConfig } from '@/lib/types';
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const LATE_GRACE_MINUTES = 10;
 
@@ -41,6 +46,8 @@ export default function BookPage() {
   } | null>(null);
   const [quote, setQuote] = useState<HomeServiceQuote | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [razorpayKeyId, setRazorpayKeyId] = useState<string | null>(null);
+  const [paymentPending, setPaymentPending] = useState(false);
 
   useEffect(() => {
     apiFetch<BusinessDetail>(`/businesses/${id}`)
@@ -51,6 +58,12 @@ export default function BookPage() {
       .catch(() => setError('Could not load this salon.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => {
+    apiFetch<PaymentsConfig>('/payments/config')
+      .then((c) => setRazorpayKeyId(c.keyId))
+      .catch(() => setRazorpayKeyId(null));
+  }, []);
 
   useEffect(() => {
     if (!homeVisit || !address) {
@@ -91,7 +104,7 @@ export default function BookPage() {
       const result = await apiFetch<{
         booking: { id: string };
         otp?: string;
-        payment: { amount: number; travelFee?: number };
+        payment: { amount: number; travelFee?: number; razorpayOrderId?: string | null; razorpayKeyId?: string | null };
       }>('/bookings', {
         method: 'POST',
         token,
@@ -110,19 +123,70 @@ export default function BookPage() {
           addressId: homeVisit ? address?.id : undefined,
         }),
       });
-      setConfirmation({
-        bookingId: result.booking.id,
-        otp: result.otp,
-        start: selectedSlot.start,
-        amount: result.payment.amount,
-        travelFee: result.payment.travelFee ?? 0,
-        serviceLocationType: homeVisit ? 'HOME_SERVICE' : 'IN_SALON',
-      });
+
+      const bookingId = result.booking.id;
+      const finish = () =>
+        setConfirmation({
+          bookingId,
+          otp: result.otp,
+          start: selectedSlot.start,
+          amount: result.payment.amount,
+          travelFee: result.payment.travelFee ?? 0,
+          serviceLocationType: homeVisit ? 'HOME_SERVICE' : 'IN_SALON',
+        });
+
+      if (paymentMethod === 'PAY_NOW' && result.payment.razorpayOrderId && result.payment.razorpayKeyId) {
+        await loadRazorpayCheckout();
+        openRazorpayCheckout({
+          keyId: result.payment.razorpayKeyId,
+          orderId: result.payment.razorpayOrderId,
+          amountRupees: result.payment.amount,
+          name: 'Trimly',
+          description: `${business?.name ?? 'Salon'} booking`,
+          onSuccess: async () => {
+            // The webhook confirms the booking asynchronously — poll briefly
+            // rather than assuming it's instant.
+            for (let i = 0; i < 7; i++) {
+              const status = await apiFetch<BookingStatusResponse>(`/bookings/${bookingId}/status`, { token });
+              if (status.status === 'CONFIRMED') {
+                finish();
+                setLoading(false);
+                return;
+              }
+              await wait(1500);
+            }
+            setPaymentPending(true);
+            setLoading(false);
+          },
+          onDismiss: () => setLoading(false),
+        });
+        return;
+      }
+
+      finish();
+      setLoading(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not create booking. Try another slot.');
-    } finally {
       setLoading(false);
     }
+  }
+
+  if (paymentPending) {
+    return (
+      <div className="mx-auto w-full max-w-md px-4 py-10 text-center">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-accent-tint text-2xl">⏳</div>
+        <h1 className="mt-4 text-xl font-bold">Payment received</h1>
+        <p className="mt-2 text-sm text-muted">
+          We&apos;re confirming your booking — this usually takes just a few seconds. Check My bookings shortly.
+        </p>
+        <button
+          onClick={() => router.push('/account')}
+          className="mt-6 w-full rounded-xl bg-brand py-3 font-semibold text-brand-foreground"
+        >
+          View my bookings
+        </button>
+      </div>
+    );
   }
 
   if (confirmation) {
@@ -330,15 +394,26 @@ export default function BookPage() {
           >
             Pay at shop
           </button>
-          {/* Online payment isn't live yet (Razorpay order creation is still a
-              stub), and a PAY_NOW booking would sit PENDING holding the slot
-              forever — so it's disabled until payments are wired up. */}
-          <button
-            disabled
-            className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm font-medium text-muted opacity-60"
-          >
-            Pay online <span className="block text-[10px]">Coming soon</span>
-          </button>
+          {razorpayKeyId ? (
+            <button
+              onClick={() => setPaymentMethod('PAY_NOW')}
+              className={`rounded-xl border px-3 py-2.5 text-sm font-medium ${
+                paymentMethod === 'PAY_NOW' ? 'border-brand bg-brand-tint text-brand-dark' : 'border-border bg-surface'
+              }`}
+            >
+              Pay online
+            </button>
+          ) : (
+            // Razorpay isn't configured yet (no test/live keys set) — disabled
+            // until the founder adds them, same graceful-degradation pattern
+            // as masked calling (Exotel) when its env vars are unset.
+            <button
+              disabled
+              className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm font-medium text-muted opacity-60"
+            >
+              Pay online <span className="block text-[10px]">Coming soon</span>
+            </button>
+          )}
         </div>
       </div>
 

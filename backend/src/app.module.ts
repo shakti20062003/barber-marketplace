@@ -7,6 +7,7 @@ import { AppService } from './app.service.js';
 import { validateEnv } from './config/env.schema.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { RedisModule } from './common/redis/redis.module.js';
+import { RazorpayModule } from './common/razorpay/razorpay.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter.js';
@@ -23,6 +24,7 @@ import { PushModule } from './common/push/push.module.js';
 import { CallsModule } from './modules/calls/calls.module.js';
 import { StaffModule } from './modules/staff/staff.module.js';
 import { AddressesModule } from './modules/addresses/addresses.module.js';
+import { MembershipsModule } from './modules/memberships/memberships.module.js';
 import { RateLimitGuard } from './common/rate-limit/rate-limit.js';
 
 @Module({
@@ -31,6 +33,7 @@ import { RateLimitGuard } from './common/rate-limit/rate-limit.js';
     ScheduleModule.forRoot(),
     PrismaModule,
     RedisModule,
+    RazorpayModule,
     AuthModule,
     UsersModule,
     // StaffModule before BusinessesModule: Nest/Express registers routes in
@@ -49,6 +52,7 @@ import { RateLimitGuard } from './common/rate-limit/rate-limit.js';
     PushModule,
     CallsModule,
     AddressesModule,
+    MembershipsModule,
   ],
   controllers: [AppController],
   providers: [

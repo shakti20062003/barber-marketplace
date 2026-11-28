@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../auth/strategies/jwt.strategy.js';
 import { generateBookingOtp, hashBookingOtp } from './otp.util.js';
 import { CallBridgeService } from './call-bridge.service.js';
 import { PushService } from '../../common/push/push.service.js';
+import { RazorpayService } from '../../common/razorpay/razorpay.service.js';
 import {
   BLOCKING_STATUSES,
   breaksFor,
@@ -44,18 +45,6 @@ const NO_SHOW_PREPAYMENT_THRESHOLD = 2; // §4.5
 const MAX_UPCOMING_BOOKINGS_PER_CUSTOMER = 5;
 const MAX_BOOKINGS_PER_SALON_PER_DAY = 2;
 
-/**
- * Razorpay order creation is still a stub (see TODO in create()): a PAY_NOW
- * booking would sit PENDING, holding the slot, with no way to pay. Remove
- * this once online payment is wired up. (A plain function rather than an
- * inline check so TypeScript doesn't narrow away the PAY_NOW branches.)
- */
-function assertPaymentMethodAvailable(method: string): void {
-  if (method === 'PAY_NOW') {
-    throw new BadRequestException('Online payment is coming soon. Please choose Pay at shop.');
-  }
-}
-
 interface CancellationPolicy {
   freeCancellationHours: number;
   penaltyPercent: number;
@@ -68,6 +57,7 @@ export class BookingsService {
     private readonly slotLock: SlotLockService,
     private readonly callBridge: CallBridgeService,
     private readonly push: PushService,
+    private readonly razorpay: RazorpayService,
   ) {}
 
   private when(d: Date): string {
@@ -187,7 +177,9 @@ export class BookingsService {
     if (!business || business.verificationStatus !== 'VERIFIED') {
       throw new NotFoundException('Business not found');
     }
-    assertPaymentMethodAvailable(dto.paymentMethod);
+    if (dto.paymentMethod === 'PAY_NOW' && !this.razorpay.isConfigured()) {
+      throw new BadRequestException('Online payment is coming soon. Please choose Pay at shop.');
+    }
     let homeAddress: { formattedAddress: string; lat: number; lng: number } | null = null;
     let travelFee = 0;
     if (dto.serviceLocationType === 'HOME_SERVICE') {
@@ -315,6 +307,25 @@ export class BookingsService {
         return created;
       });
 
+      let razorpayOrderId: string | null = null;
+      if (dto.paymentMethod === 'PAY_NOW') {
+        try {
+          const order = await this.razorpay.createOrder(Number(service.price) + travelFee, booking.id);
+          razorpayOrderId = order.id;
+          await this.prisma.payment.update({
+            where: { bookingId: booking.id },
+            data: { providerOrderId: razorpayOrderId },
+          });
+        } catch (err) {
+          // Razorpay order creation failed right after the booking/payment
+          // rows were created — don't leave a dead PENDING booking holding
+          // the slot with no way to ever pay for it.
+          await this.slotLock.release(dto.businessId, lockKeyStaffId, slotStart.toISOString(), lockToken);
+          await this.prisma.booking.delete({ where: { id: booking.id } }); // cascades the Payment row
+          throw err;
+        }
+      }
+
       // Pay-at-shop is confirmed immediately, so the DB row is now the
       // authoritative collision guard — release the hold right away.
       // Pay-now keeps the hold until the Razorpay webhook confirms payment
@@ -331,14 +342,19 @@ export class BookingsService {
 
       // TODO: enqueue confirmation notification to customer + business
       // (FR-4.1 AC: within 5s) once the job queue (BullMQ) is wired up.
-      // TODO: for PAY_NOW, create the actual Razorpay order here.
 
       return {
         booking,
         otp: dto.paymentMethod === 'PAY_AT_SHOP' ? otp.code : undefined, // shown in-app once confirmed
         payment:
           dto.paymentMethod === 'PAY_NOW'
-            ? { requiresPayment: true, amount: Number(service.price) + travelFee, razorpayOrderId: null as string | null, travelFee }
+            ? {
+                requiresPayment: true,
+                amount: Number(service.price) + travelFee,
+                razorpayOrderId,
+                razorpayKeyId: this.razorpay.publicKeyId(),
+                travelFee,
+              }
             : { requiresPayment: false, amount: Number(service.price) + travelFee, travelFee },
       };
     } catch (err) {
@@ -404,6 +420,23 @@ export class BookingsService {
       // Only while the code is still useful (before the visit is done).
       confirmationCode: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'].includes(b.status) ? b.otpCode : null,
     }));
+  }
+
+  /**
+   * Lightweight poll target for the frontend right after a Razorpay
+   * Checkout success — the webhook confirms the booking asynchronously, so
+   * the customer's own browser polls this instead of the full `findForCustomer`
+   * list while waiting.
+   */
+  async findStatus(customerId: string, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: { customerId: true, status: true, payment: { select: { status: true } } },
+    });
+    if (!booking || booking.customerId !== customerId) {
+      throw new NotFoundException('Booking not found');
+    }
+    return { status: booking.status, paymentStatus: booking.payment?.status ?? null };
   }
 
   /**

@@ -191,7 +191,9 @@ to start if a required one is missing.
 | `WEB_APP_URL` / `WEB_APP_URL_PATTERN` | | CORS origins (list / regex) |
 | `SEARCH_WEIGHT_DISTANCE` / `_RATING` / `_AVAILABILITY` | | Search ranking weights (PRD: must be configurable) |
 | `EXOTEL_SID`, `EXOTEL_API_KEY`, `EXOTEL_API_TOKEN`, `EXOTEL_CALLER_ID` (+ optional `EXOTEL_SUBDOMAIN`) | for calling | Masked calls. Without them the call button says "coming soon". |
-| `RAZORPAY_*`, `SMS_PROVIDER_API_KEY`, `CLOUDINARY_*` | not used yet | Reserved for payments / SMS / image storage |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | for online payment | Booking `PAY_NOW` + membership checkout. Without them, `GET /payments/config` returns `keyId: null` and both show "coming soon" / "not set up yet". Founder's own free test-mode keys — never created on their behalf. |
+| `RAZORPAY_WEBHOOK_SECRET` | for online payment | Verifies the Razorpay webhook signature (`payments.service.ts`). Register a webhook in the Razorpay dashboard pointing at `<backend-url>/api/webhooks/razorpay` for the `payment.captured` event once keys are live. |
+| `SMS_PROVIDER_API_KEY`, `CLOUDINARY_*` | not used yet | Reserved for SMS / image storage |
 
 Frontend: only `NEXT_PUBLIC_API_URL`, which is fixed at build time.
 
@@ -216,7 +218,7 @@ Frontend: only `NEXT_PUBLIC_API_URL`, which is fixed at build time.
                            PostgreSQL            Redis
                          (all app data)   (OTP codes, rate limits,
                                             slot-hold locks)
-       External (env-gated): Exotel (masked calls) · Razorpay (stub) · SMS (stub)
+       External (env-gated): Exotel (masked calls) · Razorpay (real, needs founder's keys) · SMS (stub)
 ```
 
 ### Backend conventions (break these and things fail in confusing ways)
@@ -342,10 +344,17 @@ disagree. If you change a rule, change it here and add a test in
   completion, and the plain code is kept so the customer can see it again
   under *Upcoming*. It is only ever returned to that customer, never in
   owner payloads.
-- **Pay online is disabled** in both UI and API
-  (`assertPaymentMethodAvailable`), because Razorpay order creation is still
-  a stub and a `PAY_NOW` booking would sit `PENDING` holding the slot. Remove
-  both when payments go live.
+- **Pay online (`PAY_NOW`)**: creates a real Razorpay order
+  (`common/razorpay/razorpay.service.ts`) right after the booking/payment
+  rows, inside `create()`. If order creation fails, both are rolled back
+  (slot lock released, booking deleted) so a dead `PENDING` booking never
+  holds the slot forever. Gated on `RazorpayService.isConfigured()` — with
+  no `RAZORPAY_KEY_ID`/`SECRET` set, `PAY_NOW` is rejected the same way as
+  before (UI shows "coming soon"). The existing webhook
+  (`payments.service.ts`, signature verification already real) confirms
+  the booking (`PAID`/`CONFIRMED`) asynchronously; the frontend polls
+  `GET /bookings/:id/status` after Checkout succeeds rather than assuming
+  it's instant.
 - **Cancel:** the salon cancelling means a full refund. A customer
   cancelling refunds according to the salon's cancellation policy (default:
   free up to 2 hours before). Cancelling also notifies the first waitlisted
@@ -691,7 +700,8 @@ Frontend conventions:
 | `GET /cities` · `GET /categories` | 🔓 | Catalog |
 | `GET /styles?gender=MEN\|WOMEN` | 🔓 | Style Finder catalogue (active styles) |
 | `GET /admin/styles` · `POST /admin/styles` · `PATCH /admin/styles/:id` | admin | Manage styles (`imageUrl`, `active`, `faceShapeFit`, …) |
-| `POST /bookings` | customer | Create `{businessId, serviceId, staffId?, slotStart, paymentMethod:'PAY_AT_SHOP', serviceLocationType?:'IN_SALON'\|'HOME_SERVICE', addressId?}` → returns `otp`. `staffId` is still accepted by the API for any location type, but the web client only ever sends it for `HOME_SERVICE` (added 2026-11-28: picking a specific barber for an in-salon booking was removed from the UI — it let a stale availability snapshot route two customers to the same named stylist while another was free; omitting `staffId` lets `findAnyAvailableStaff()` decide live at creation time). Home visit requires an owned `addressId` and (if `staffId` given) a `homeServiceCapable` stylist; owner is pushed the barber + address |
+| `POST /bookings` | customer | Create `{businessId, serviceId, staffId?, slotStart, paymentMethod:'PAY_AT_SHOP'\|'PAY_NOW', serviceLocationType?:'IN_SALON'\|'HOME_SERVICE', addressId?}` → returns `otp`. `staffId` is still accepted by the API for any location type, but the web client only ever sends it for `HOME_SERVICE` (added 2026-11-28: picking a specific barber for an in-salon booking was removed from the UI — it let a stale availability snapshot route two customers to the same named stylist while another was free; omitting `staffId` lets `findAnyAvailableStaff()` decide live at creation time). Home visit requires an owned `addressId` and (if `staffId` given) a `homeServiceCapable` stylist; owner is pushed the barber + address. For `PAY_NOW`, `payment` in the response includes `razorpayOrderId`/`razorpayKeyId` (added 2026-11-29; `PAY_NOW` 400s if Razorpay isn't configured yet) |
+| `GET /bookings/:id/status` | customer (owner of the booking) | `{status, paymentStatus}` — lightweight poll target after a Razorpay Checkout success, while the webhook confirms asynchronously (added 2026-11-29) |
 | `GET /bookings/me` | customer | My bookings (with `confirmationCode`, `addOns`, `totalAmount`, `review {rating, text}` once reviewed) |
 | `POST /bookings/:id/add-services` | customer | `{serviceIds[]}` |
 | `POST /bookings/:id/reschedule` | customer | `{slotStart, staffId?}` (before the start time only; alerts the owner) |
@@ -721,7 +731,10 @@ Frontend conventions:
 | `POST /admin/cities` · `POST /admin/categories` · `GET /admin/reviews/flagged` | admin | Catalog / moderation |
 | `GET /push/public-key` | 🔓 | VAPID public key for subscribing |
 | `POST /push/subscribe` · `/push/unsubscribe` · `/push/status` · `/push/test` | any | Web-push device management + test notification |
-| `POST /webhooks/razorpay` | 🔓 (signature-checked) | Payment webhook |
+| `GET /payments/config` | 🔓 | `{keyId: string \| null}` — Razorpay publishable key only, never the secret; `null` = not configured yet (added 2026-11-29) |
+| `POST /webhooks/razorpay` | 🔓 (signature-checked) | Payment webhook — confirms a booking `Payment` or, since 2026-11-29, a `MembershipPurchase` by `providerOrderId` |
+| `POST /memberships/checkout` | customer | `{tier:'PRO'\|'PREMIUM'}` → `{purchaseId, razorpayOrderId, razorpayKeyId, amount}`. 503 if Razorpay isn't configured (added 2026-11-29) |
+| `GET /memberships/me` | customer | `{tier, expiresAt} \| null` — current paid membership, if any (added 2026-11-29) |
 | `GET /health` | 🔓 | Health check |
 
 ---
@@ -731,14 +744,15 @@ Frontend conventions:
 | Table | Key fields | Notes |
 |---|---|---|
 | `users` | `role`, `phone` (unique), `phoneVerified`, `email` (unique), `googleSub` (unique), `avatarUrl` | Role fixed at first sign-up; one Google account / one phone per user |
-| `customer_profiles` | `reliabilityScore`, `noShowCountRolling`, `requiresPrepayment` | |
+| `customer_profiles` | `reliabilityScore`, `noShowCountRolling`, `requiresPrepayment`, `membershipTier`, `membershipExpiresAt` | Membership fields set by the Razorpay webhook once a `MembershipPurchase` is paid (added 2026-11-29) |
 | `businesses` | `workingHours` (JSON), `lat`, `lng`, `address`, `verificationStatus`, `lastBookingCutoffMinutes`, `cancellationPolicy`, `claimed`, `source` (`SELF`\|`OSM`), `externalId` | Only `VERIFIED` is public; `claimed: false` = unclaimed OSM import, not bookable (added 2026-11-28) |
 | `services` | `price`, `durationMinutes`, `imageUrl`, `active` | |
 | `staff` / `staff_availability` / `staff_availability_overrides` | weekly windows, per-date overrides, `phone` (unique), `userId` (unique), `engagedUntil` | No windows means salon hours; `phone`/`userId`/`engagedUntil` power barber login + "busy until" (§7.2) |
 | `addresses` | `userId`, `label`, `lat`, `lng`, `formattedAddress` | Customer's saved home-visit addresses; referenced by `bookings.addressId` |
 | `bookings` | `slotStart`, `slotEnd`, `status`, `otpHash`, `otpCode`, `staffId`, `reminder24hSentAt`, `reminder1hSentAt`, `serviceLocationType`, `addressId` | `slotEnd` includes add-ons; reminder fields set by §7.2e; `serviceLocationType`/`addressId` power home-visit bookings |
 | `booking_add_ons` | `bookingId`, `serviceId`, `price`, `durationMinutes` | Price copied at the time it's added |
-| `payments` | `amount`, `status`, `provider` (`cash`/`razorpay`) | Amount grows with add-ons while unpaid |
+| `payments` | `amount`, `status`, `provider` (`cash`/`razorpay`), `providerOrderId` | Amount grows with add-ons while unpaid; `providerOrderId` set once a real Razorpay order is created (added 2026-11-29) |
+| `membership_purchases` | `userId`, `tier`, `amount`, `status`, `providerOrderId` | One row per Pro/Premium checkout attempt; mirrors `payments`' shape but is unrelated to any booking (added 2026-11-29) |
 | `push_subscriptions` | `userId`, `endpoint` (unique), `p256dh`, `auth` | Devices receiving web push |
 | `app_settings` | `key`, `value` | Server settings, e.g. generated VAPID keys |
 | `hair_styles` | `name`, `gender`, `faceShapeFit` (JSON), `imageUrl`, `active` | Style Finder catalogue |
@@ -789,7 +803,7 @@ Controls in place. **Keep them when changing code.**
 | Area | Status | To finish |
 |---|---|---|
 | SMS OTP delivery | OTP returned in the API response (`devOtp`) | Integrate MSG91/Gupshup in `auth.service.ts`, then set `NODE_ENV=production` |
-| Online payment | Disabled end to end | Razorpay order creation in `bookings.service.ts`, then remove `assertPaymentMethodAvailable` and the disabled button |
+| Online payment | Fully wired end-to-end (booking `PAY_NOW` + membership checkout, added 2026-11-29), but inert until the founder adds real keys | Founder creates a free Razorpay account, generates test (then live) API keys, adds `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`/`RAZORPAY_WEBHOOK_SECRET` in the Render dashboard — no code changes needed after that |
 | Calling | Free in-app WebRTC calls live (signalling tested); real two-phone audio not yet tested | Test on two phones; add TURN if some networks fail. Exotel phone-network masking is still optional/paid |
 | SMS | None (phone OTP is test-only) | DLT-registered SMS provider (paid) when affordable; then `PHONE_LOGIN=on` with real SMS and `NODE_ENV=production` |
 | Notifications | Owner push alerts (book/change/cancel/add-on), customer "salon cancelled", and customer pre-visit reminders (T-24h/T-1h, §7.2e) live | Waitlist alerts, SMS fallback, a booking-confirmation push to the customer (still TODO in `bookings.service.ts`) |
@@ -842,3 +856,4 @@ Search for `TODO` in `backend/src` to see every stubbed call site.
 | 2026-11-21 | Style Finder: remembered Men/Women/All view; owner **push notifications** + upcoming list; customer **Change time**; Free/Busy/Crowded/Full crowd levels |
 | 2026-11-21 | "Near me" location is remembered (cookie) across Home/Search/tab switches |
 | 2026-11-21 | Owner Manage buttons no longer share one busy state; call-button feedback is a toast; review form closes with a confirmation and shows the submitted review |
+| 2026-11-29 | Online payment (Razorpay) for bookings + real Plus/Pro/Premium membership checkout — inert until the founder adds their own test keys |
