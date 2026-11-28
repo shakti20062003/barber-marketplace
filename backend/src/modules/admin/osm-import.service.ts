@@ -1,5 +1,6 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { inspect } from 'node:util';
+import * as http from 'node:http';
+import * as https from 'node:https';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { boundingBox, haversineDistanceKm } from '../../common/geo/haversine.js';
 import type { OsmImportDto } from './dto/osm-import.dto.js';
@@ -51,36 +52,74 @@ export class OsmImportService {
     return user.id;
   }
 
+  /**
+   * Node's global `fetch` (undici) was wrapping every network failure as a
+   * bare `TypeError: fetch failed` with no `.cause` at all on Render, giving
+   * no way to tell DNS failure from connection refusal from a timeout. Core
+   * `http`/`https` report the raw `err.code` (ENOTFOUND, ECONNREFUSED,
+   * ECONNRESET, ETIMEDOUT, ...) directly, so use that instead for this one
+   * call — still no new dependency, just a different part of Node core.
+   */
+  private postOverpass(endpoint: string, body: string): Promise<{ elements?: OverpassElement[] }> {
+    return new Promise((resolve, reject) => {
+      let url: URL;
+      try {
+        url = new URL(endpoint);
+      } catch {
+        reject(new Error(`Invalid OVERPASS_API_URL: ${endpoint}`));
+        return;
+      }
+      const client = url.protocol === 'http:' ? http : https;
+      const req = client.request(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'text/plain',
+            'Content-Length': Buffer.byteLength(body),
+            // Overpass's usage policy asks for an identifying User-Agent;
+            // some mirrors also reject requests that don't send one.
+            'User-Agent': 'Trimly/1.0 (barber-marketplace admin tool)',
+          },
+          timeout: 30_000,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            if (res.statusCode == null || res.statusCode < 200 || res.statusCode >= 300) {
+              reject(new Error(`Overpass returned HTTP ${res.statusCode}: ${text.slice(0, 300)}`));
+              return;
+            }
+            try {
+              resolve(JSON.parse(text) as { elements?: OverpassElement[] });
+            } catch {
+              reject(new Error(`Overpass response was not valid JSON: ${text.slice(0, 300)}`));
+            }
+          });
+        },
+      );
+      req.on('timeout', () => req.destroy(new Error('Overpass request timed out after 30s')));
+      req.on('error', (err: NodeJS.ErrnoException) => {
+        reject(new Error(`${err.code ?? err.name ?? 'Error'}: ${err.message}`));
+      });
+      req.write(body);
+      req.end();
+    });
+  }
+
   async importForCity(dto: OsmImportDto) {
     const box = boundingBox(dto.lat, dto.lng, dto.radiusKm);
     const query = `[out:json][timeout:25];(node["shop"="hairdresser"](${box.minLat},${box.minLng},${box.maxLat},${box.maxLng});way["shop"="hairdresser"](${box.minLat},${box.minLng},${box.maxLat},${box.maxLng});node["shop"="beauty"](${box.minLat},${box.minLng},${box.maxLat},${box.maxLng});way["shop"="beauty"](${box.minLat},${box.minLng},${box.maxLat},${box.maxLng}););out center tags;`;
+    const endpoint = process.env.OVERPASS_API_URL || 'https://overpass-api.de/api/interpreter';
 
     let json: { elements?: OverpassElement[] };
     try {
-      const res = await fetch(process.env.OVERPASS_API_URL || 'https://overpass-api.de/api/interpreter', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'text/plain',
-          // Overpass's usage policy asks for an identifying User-Agent; some
-          // mirrors also reject requests that don't send one.
-          'User-Agent': 'Trimly/1.0 (barber-marketplace admin tool)',
-        },
-        body: query,
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!res.ok) {
-        const bodyText = await res.text().catch(() => '');
-        throw new Error(`Overpass returned ${res.status} ${res.statusText}: ${bodyText.slice(0, 300)}`);
-      }
-      json = (await res.json()) as { elements?: OverpassElement[] };
+      json = await this.postOverpass(endpoint, query);
     } catch (err) {
-      // Node/undici wraps the real network failure in `.cause` (sometimes an
-      // AggregateError with a further `.errors[]`) and leaves `err.message`
-      // as the unhelpful literal "fetch failed". `inspect(..., {depth:10})`
-      // walks all of that — `.cause`, `.errors`, `.code`, `.errno` — so the
-      // admin sees the actual reason instead of just "fetch failed".
-      const detail = inspect(err, { depth: 10, breakLength: 2000 }).replace(/\s+/g, ' ').slice(0, 500);
-      this.logger.error(`OpenStreetMap import failed: ${detail}`);
+      const detail = err instanceof Error ? err.message : String(err);
+      this.logger.error(`OpenStreetMap import failed (${endpoint}): ${detail}`);
       // Admin-only route — safe to surface the real reason so a non-technical
       // founder can report it back without digging through server logs.
       throw new ServiceUnavailableException(`OpenStreetMap lookup failed: ${detail}`);
