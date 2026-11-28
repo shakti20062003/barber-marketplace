@@ -7,6 +7,45 @@ record even if interrupted) and fill it in as work completes. See
 
 ---
 
+## 2026-11-29 (9) — Fixed and confirmed live: OSM import was failing on the real site
+
+Founder tried the OSM import panel on the live site right after it shipped
+and got "OpenStreetMap lookup failed, try again shortly" every time — the
+exact gap flagged in the previous entry (the real Overpass call was never
+tested from this sandbox, only the pipeline logic against a mock server).
+
+Diagnosed in steps, each one narrowing it down: the generic error message
+was replaced with the real reason (safe, admin-only route); that showed
+Node's global `fetch` throwing a bare `TypeError: fetch failed` with no
+`.cause` at all on Render — useless for diagnosis. Switched the Overpass
+call from `fetch` (undici) to Node's core `http`/`https` module instead
+(still zero new dependencies), which reports the real `err.code` directly.
+That showed `ECONNREFUSED` against `overpass-api.de`, then a 30s connect
+timeout against the `overpass.kumi.systems` mirror. Tested
+`overpass-api.de` directly in the founder's own Chrome browser (bypassing
+all of this session's own tooling/sandboxing) and got Chrome's own
+`ERR_CONNECTION_TIMED_OUT` — conclusive proof this wasn't Render, wasn't
+our code, and wasn't a sandboxing artifact: the founder's home/office
+network genuinely couldn't reach these OSM servers (never root-caused
+further — likely an ISP or router/firewall block).
+
+**Fix that actually worked**: founder switched their phone to mobile data
+instead of wifi and re-ran the import — succeeded immediately
+(`found 50, created 49, updated 0, skipped 1` for a Bangalore radius). The
+feature works correctly in production; the blocker the whole time was the
+founder's wifi network, not the app. See CLAUDE.md "Unclaimed OSM
+listings" for the full detail and the now-standing advice (try a different
+network before suspecting the code, if this endpoint fails again for an
+admin).
+
+Also started local dev servers (`npm run dev` / `start:dev`) for the first
+time purely so the founder could preview changes locally before a push —
+worth remembering `start:dev` is the correct backend script name
+(*inside* `backend/`), not the root-level `dev:api` alias, when doing this
+directly from that workspace folder.
+
+---
+
 ## 2026-11-28 (8) — Unclaimed OSM listings: free salon-data import, no booking until claimed
 
 Founder ask: "we dont have much data of the saloons can we pull salons from

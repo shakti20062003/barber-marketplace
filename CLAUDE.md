@@ -603,18 +603,32 @@ actually resolves through the workspace symlink.
     cards, plus the new "Import salons from OpenStreetMap" panel above the
     business list (city select + the same geolocation/maps-link pattern
     used elsewhere + radius, `OsmImportPanel` in `admin/page.tsx`).
-  - **No HTTP client dependency added** — uses Node's global `fetch`
+  - **No HTTP client dependency added** — uses Node's core `http`/`https`
     (`OVERPASS_API_URL` env override, defaults to the public
     `overpass-api.de` instance), consistent with this repo's pattern of
-    avoiding `axios`/`web-push`/etc.
-  - **Verification gap**: this dev sandbox has no outbound internet access
-    at all (confirmed against several unrelated hosts, not just Overpass),
-    so the live call to the real public Overpass endpoint has **not** been
-    verified — only the full pipeline logic (node vs. way coordinate
-    extraction, no-name skip, proximity+name dedup, externalId-based
-    re-import) against a local mock server standing in for it. Do a real
-    import once this is deployed (or on a machine with normal internet)
-    before relying on it in production.
+    avoiding `axios`/`web-push`/etc. **Deliberately not Node's global
+    `fetch`** (undici) — on Render it was throwing a bare
+    `TypeError: fetch failed` with no `.cause` at all, giving no way to
+    diagnose a real failure; core `http`/`https`'s `error` event reports
+    the raw `err.code` (`ECONNREFUSED`/`ENOTFOUND`/`ETIMEDOUT`/...)
+    directly. `postOverpass()` also tracks which connection phase it's in
+    (DNS/TCP connect/TLS/waiting for reply) so a timeout says *where* it
+    hung, not just that it did.
+  - **Confirmed working in production (2026-11-29)**: the founder's first
+    few attempts from the live `/admin` all failed —
+    `overpass-api.de` gave `ECONNREFUSED`, the `overpass.kumi.systems`
+    mirror gave a 30s connect timeout. Testing `overpass-api.de` directly
+    in the founder's own Chrome (not through any of our tooling) also gave
+    Chrome's own `ERR_CONNECTION_TIMED_OUT` — proving it wasn't Render, our
+    code, or a sandboxing artifact, but the founder's **home/office network
+    itself** not reaching these OSM Overpass hosts (likely an ISP-level or
+    router/firewall block — never fully root-caused, just worked around).
+    Switching the founder's phone to **mobile data** instead of wifi fixed
+    it immediately: a real import against `overpass-api.de` succeeded
+    (`found 50, created 49, updated 0, skipped 1`) for a Bangalore-area
+    radius. If this endpoint stops working again for admins on certain
+    networks, try mobile data / a different network before suspecting the
+    code — this has already been the actual cause once.
 
 ## Frontend conventions
 
