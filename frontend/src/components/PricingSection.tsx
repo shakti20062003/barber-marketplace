@@ -168,6 +168,11 @@ export default function PricingSection() {
     }
   }
 
+  // Paused by founder decision (2026-11-29) for both audiences — not just
+  // the checkout button, the whole section stays off the page until
+  // MEMBERSHIPS_ENABLED=true is set in Render.
+  if (!membershipsEnabled) return null;
+
   return (
     <section className="mx-auto w-full max-w-5xl px-4 py-10">
       <div className="text-center">
