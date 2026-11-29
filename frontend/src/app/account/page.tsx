@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { clearSession, getStoredUser, getToken, saveSession } from '@/lib/auth-client';
-import type { BusinessDetail, CurrentUser, MyBooking, Service } from '@/lib/types';
+import type { BookingPayNowResult, BookingStatusResponse, BusinessDetail, CurrentUser, MyBooking, PaymentsConfig, Service } from '@/lib/types';
 import AvatarPicker from '@/components/AvatarPicker';
 import { cacheKey, useCachedState } from '@/lib/clientCache';
 import RescheduleBooking from '@/components/RescheduleBooking';
@@ -14,6 +14,7 @@ import BookingAlerts from '@/components/BookingAlerts';
 import AccountLinks from '@/components/AccountLinks';
 import CallButton from '@/components/CallButton';
 import { directionsUrl, formatTime } from '@/lib/image';
+import { loadRazorpayCheckout, openRazorpayCheckout } from '@/lib/razorpay';
 
 interface Profile {
   id: string;
@@ -185,7 +186,15 @@ function AddServices({ booking, onAdded }: { booking: MyBooking; onAdded: () => 
   );
 }
 
-function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () => void }) {
+function BookingCard({
+  booking,
+  onChange,
+  razorpayKeyId,
+}: {
+  booking: MyBooking;
+  onChange: () => void;
+  razorpayKeyId: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -194,10 +203,55 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
   const [rescheduling, setRescheduling] = useState(false);
   const [rescheduled, setRescheduled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [paymentPending, setPaymentPending] = useState(false);
   const isUpcoming = UPCOMING_STATUSES.has(booking.status);
   const canCancel = booking.status === 'PENDING' || booking.status === 'CONFIRMED';
   const canReview = booking.status === 'COMPLETED' && !booking.hasReview;
   const canAddServices = isUpcoming && new Date(booking.slotStart) > new Date();
+  const canPayNow =
+    razorpayKeyId != null &&
+    isUpcoming &&
+    booking.paymentProvider === 'cash' &&
+    booking.paymentStatus !== 'PAID' &&
+    new Date(booking.slotStart) > new Date();
+
+  async function payNow() {
+    const token = getToken();
+    if (!token || !razorpayKeyId) return;
+    setPaying(true);
+    setError(null);
+    try {
+      const result = await apiFetch<BookingPayNowResult>(`/bookings/${booking.id}/pay`, { method: 'POST', token });
+      await loadRazorpayCheckout();
+      openRazorpayCheckout({
+        keyId: result.razorpayKeyId ?? razorpayKeyId,
+        orderId: result.razorpayOrderId,
+        amountRupees: result.amount,
+        name: 'Trimly',
+        description: `${booking.business.name} booking`,
+        onSuccess: async () => {
+          // The webhook confirms this asynchronously, same as a fresh
+          // PAY_NOW booking — poll briefly rather than assuming it's instant.
+          for (let i = 0; i < 7; i++) {
+            const status = await apiFetch<BookingStatusResponse>(`/bookings/${booking.id}/status`, { token });
+            if (status.paymentStatus === 'PAID') {
+              onChange();
+              setPaying(false);
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+          setPaymentPending(true);
+          setPaying(false);
+        },
+        onDismiss: () => setPaying(false),
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not start checkout. Try again.');
+      setPaying(false);
+    }
+  }
 
   async function cancelBooking() {
     const token = getToken();
@@ -286,20 +340,34 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
             </p>
           </div>
 
-          <p className="mt-2 text-xs">
-            {booking.paymentProvider === 'razorpay' ? (
-              booking.paymentStatus === 'PAID' ? (
-                <span className="font-medium text-emerald-700">✓ Paid online</span>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="text-xs">
+              {booking.paymentProvider === 'razorpay' ? (
+                booking.paymentStatus === 'PAID' ? (
+                  <span className="font-medium text-emerald-700">✓ Paid online</span>
+                ) : (
+                  <span className="font-medium text-amber-700">⏳ Online payment pending confirmation</span>
+                )
               ) : (
-                <span className="font-medium text-amber-700">⏳ Online payment pending confirmation</span>
-              )
-            ) : (
-              <span className="text-muted">
-                {booking.serviceLocationType === 'HOME_SERVICE' ? 'Pay at home' : 'Pay at salon'}
-                {booking.paymentStatus === 'PAID' ? ' · ✓ Paid' : ''}
-              </span>
+                <span className="text-muted">
+                  {booking.serviceLocationType === 'HOME_SERVICE' ? 'Pay at home' : 'Pay at salon'}
+                  {booking.paymentStatus === 'PAID' ? ' · ✓ Paid' : ''}
+                </span>
+              )}
+            </p>
+            {canPayNow && !paymentPending && (
+              <button
+                onClick={payNow}
+                disabled={paying}
+                className="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-brand-foreground disabled:opacity-60"
+              >
+                {paying ? 'Opening…' : 'Pay now'}
+              </button>
             )}
-          </p>
+          </div>
+          {paymentPending && (
+            <p className="mt-1 text-xs text-amber-700">⏳ Payment received — confirming, check back shortly.</p>
+          )}
 
           {isUpcoming && (
             <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800">
@@ -449,6 +517,7 @@ export default function AccountPage() {
   // Cached across tab switches so returning here doesn't flash "Loading…".
   const [profile, setProfile] = useCachedState<Profile | null>(cacheKey('account:profile'), null);
   const [bookings, setBookings] = useCachedState<MyBooking[] | null>(cacheKey('account:bookings'), null);
+  const [razorpayKeyId, setRazorpayKeyId] = useState<string | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -459,6 +528,12 @@ export default function AccountPage() {
     if (!token) return;
     apiFetch<Profile>('/users/me', { token }).then(setProfile).catch(() => {});
     apiFetch<MyBooking[]>('/bookings/me', { token }).then(setBookings).catch(() => setBookings([]));
+    // Lets "pay at shop/home" bookings offer a "Pay now" button — booking
+    // payments stay gated on Razorpay being configured, independent of the
+    // separate membershipsEnabled pause.
+    apiFetch<PaymentsConfig>('/payments/config')
+      .then((c) => setRazorpayKeyId(c.keyId))
+      .catch(() => setRazorpayKeyId(null));
   }
 
   useEffect(() => {
@@ -596,7 +671,7 @@ export default function AccountPage() {
         ).map(([key, list]) => (
           <div key={key} className={`mt-4 space-y-3 ${tab === key ? '' : 'hidden'}`}>
             {list.map((b) => (
-              <BookingCard key={b.id} booking={b} onChange={reload} />
+              <BookingCard key={b.id} booking={b} onChange={reload} razorpayKeyId={razorpayKeyId} />
             ))}
             {list.length === 0 && (
               <div className="flex flex-col items-center rounded-2xl border border-border bg-surface py-10 text-center">

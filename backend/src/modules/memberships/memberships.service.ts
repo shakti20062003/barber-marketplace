@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { MembershipTier } from 'database';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { RazorpayService } from '../../common/razorpay/razorpay.service.js';
@@ -16,9 +17,17 @@ export class MembershipsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly razorpay: RazorpayService,
+    private readonly config: ConfigService,
   ) {}
 
   async checkout(userId: string, dto: MembershipCheckoutDto) {
+    // Paused by founder decision (2026-11-29) while the Razorpay webhook
+    // confirmation flow is still being verified live — re-enable by setting
+    // MEMBERSHIPS_ENABLED=true in Render once that's sorted, no code change
+    // needed. Booking payments (PAY_NOW) are unaffected by this flag.
+    if (this.config.get<string>('MEMBERSHIPS_ENABLED', '') !== 'true') {
+      throw new ServiceUnavailableException('Memberships are paused for now — check back soon');
+    }
     const amount = TIER_PRICE_RUPEES[dto.tier];
     const purchase = await this.prisma.membershipPurchase.create({
       data: { userId, tier: dto.tier, amount, status: 'CREATED' },

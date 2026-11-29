@@ -19,9 +19,17 @@ export class PaymentsService {
     private readonly razorpay: RazorpayService,
   ) {}
 
-  /** The publishable key id only (never the secret) — null means "not configured yet". */
-  getPublicConfig(): { keyId: string | null } {
-    return { keyId: this.razorpay.publicKeyId() };
+  /**
+   * The publishable key id only (never the secret) — null means "not
+   * configured yet". `membershipsEnabled` is a separate, deliberate pause
+   * on top of that (founder decision, 2026-11-29: "pause memberships for
+   * now, enable later") — booking payments stay live either way.
+   */
+  getPublicConfig(): { keyId: string | null; membershipsEnabled: boolean } {
+    return {
+      keyId: this.razorpay.publicKeyId(),
+      membershipsEnabled: this.config.get<string>('MEMBERSHIPS_ENABLED', '') === 'true',
+    };
   }
 
   private verifySignature(rawBody: Buffer, signature: string): boolean {

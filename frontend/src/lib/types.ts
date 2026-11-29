@@ -336,6 +336,16 @@ export interface StaffMe extends Staff {
 /** GET /payments/config — null keyId means Razorpay isn't configured yet. */
 export interface PaymentsConfig {
   keyId: string | null;
+  // Separate pause on top of `keyId` — booking payments stay live even
+  // when this is false; only membership checkout is gated by it.
+  membershipsEnabled: boolean;
+}
+
+/** POST /bookings/:id/pay — switches an existing pay-at-shop/pay-at-home booking to online payment. */
+export interface BookingPayNowResult {
+  razorpayOrderId: string;
+  razorpayKeyId: string | null;
+  amount: number;
 }
 
 /** GET /bookings/:id/status — poll target after a Razorpay Checkout success. */

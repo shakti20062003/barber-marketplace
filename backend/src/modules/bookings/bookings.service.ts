@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { BookingStatus } from 'database';
@@ -444,6 +445,40 @@ export class BookingsService {
       throw new NotFoundException('Booking not found');
     }
     return { status: booking.status, paymentStatus: booking.payment?.status ?? null };
+  }
+
+  /**
+   * Lets a customer who originally chose "pay at shop"/"pay at home" switch
+   * to paying online instead, before the visit. Creates a fresh Razorpay
+   * order for the existing booking's Payment row and flips its `provider`
+   * to 'razorpay' — the same webhook (`payments.service.ts`) that confirms
+   * a `PAY_NOW` booking confirms this one too, by `providerOrderId`.
+   */
+  async payNow(customerId: string, bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { payment: true },
+    });
+    if (!booking || booking.customerId !== customerId || !booking.payment) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.status !== 'PENDING' && booking.status !== 'CONFIRMED') {
+      throw new ConflictException('This booking can no longer be paid online');
+    }
+    if (booking.payment.status === 'PAID') {
+      throw new ConflictException('This booking is already paid');
+    }
+    if (!this.razorpay.isConfigured()) {
+      throw new ServiceUnavailableException('Online payment is not configured yet');
+    }
+
+    const order = await this.razorpay.createOrder(Number(booking.payment.amount), booking.id);
+    await this.prisma.payment.update({
+      where: { bookingId: booking.id },
+      data: { provider: 'razorpay', providerOrderId: order.id, status: 'CREATED' },
+    });
+
+    return { razorpayOrderId: order.id, razorpayKeyId: this.razorpay.publicKeyId(), amount: Number(booking.payment.amount) };
   }
 
   /**

@@ -347,6 +347,36 @@ actually resolves through the workspace symlink.
     mismatch, a confirmed booking/membership, or an order id that matched
     neither table — check Render's logs for these lines first when
     diagnosing a "stuck pending" report before assuming it's a code bug.
+  - **"Pay at home" instead of "pay at shop" for home visits** (fixed
+    2026-11-29, founder-reported): the payment-method picker on the booking
+    page, and the paid/pending labels on `/account` and `/owner/bookings`,
+    all said "pay at shop" even for home-visit bookings — there is no shop,
+    the barber comes to the customer. All three now branch on
+    `serviceLocationType`/`homeVisit` and say "pay at home" instead.
+  - **"Pay now" on an existing pay-at-shop/pay-at-home booking** (added
+    2026-11-29, founder-requested): a customer who originally chose
+    pay-at-shop can switch to paying online before the visit. `POST
+    /bookings/:id/pay` (`BookingsService.payNow`) creates a fresh Razorpay
+    order for the booking's existing `Payment` row and flips its `provider`
+    to `'razorpay'` — the same `payment.captured` webhook that confirms a
+    fresh `PAY_NOW` booking confirms this one too, by `providerOrderId`.
+    409s if the booking is no longer upcoming or already paid. `/account`
+    shows a "Pay now" button next to the payment line on any upcoming,
+    unpaid, cash-payment booking, reusing the same Razorpay Checkout +
+    poll-`/bookings/:id/status` pattern as a fresh `PAY_NOW` booking.
+  - **Memberships paused** (2026-11-29, founder decision: "pause this for
+    now, enable later" — separate from booking payments, which stay live):
+    `MEMBERSHIPS_ENABLED` (not in `env.schema.ts` — an unlisted var is still
+    read from raw `process.env`, see `common/razorpay`/`payments.service.ts`
+    pattern) must be the literal string `'true'` or `POST
+    /memberships/checkout` 503s (`memberships.service.ts`) regardless of
+    Razorpay being configured. `GET /payments/config` now also returns
+    `membershipsEnabled`; `PricingSection.tsx` treats "configured but not
+    enabled" exactly like "not configured" — static "Launching soon" copy,
+    no checkout attempt — for **both** audiences (customer Pro/Premium and
+    the owner tiers, though the owner tiers never called checkout anyway
+    since `razorpayKeyId` was never fetched for that audience). Re-enable
+    by setting `MEMBERSHIPS_ENABLED=true` in Render — no code change needed.
   - **Pre-visit reminder push** (added 2026-11-22, FR-10.1: T-24h, T-1h —
     "your appointment is coming up", like a calendar reminder):
     `BookingRemindersService` (`modules/bookings/booking-reminders.service.ts`)

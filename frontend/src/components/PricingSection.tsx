@@ -82,6 +82,7 @@ export default function PricingSection() {
   const [audience, setAudience] = useState<Audience>('customer');
   const [clicked, setClicked] = useState<string | null>(null);
   const [razorpayKeyId, setRazorpayKeyId] = useState<string | null>(null);
+  const [membershipsEnabled, setMembershipsEnabled] = useState(false);
   const [membership, setMembership] = useState<MembershipInfo | null>(null);
   const [checkoutBusyTier, setCheckoutBusyTier] = useState<string | null>(null);
   const [noteOverride, setNoteOverride] = useState<{ key: string; text: string } | null>(null);
@@ -94,7 +95,10 @@ export default function PricingSection() {
     }
     if (!user || user.role === 'CUSTOMER') {
       apiFetch<PaymentsConfig>('/payments/config')
-        .then((c) => setRazorpayKeyId(c.keyId))
+        .then((c) => {
+          setRazorpayKeyId(c.keyId);
+          setMembershipsEnabled(c.membershipsEnabled);
+        })
         .catch(() => setRazorpayKeyId(null));
       const token = getToken();
       if (token) {
@@ -121,9 +125,9 @@ export default function PricingSection() {
       router.push('/login?next=/');
       return;
     }
-    if (!razorpayKeyId) {
+    if (!razorpayKeyId || !membershipsEnabled) {
       setClicked(key);
-      setNoteOverride({ key, text: "Payments aren't set up yet — check back soon." });
+      setNoteOverride({ key, text: 'Launching soon — nothing is charged today.' });
       return;
     }
 
@@ -172,7 +176,7 @@ export default function PricingSection() {
         </h2>
         <p className="mx-auto mt-1 max-w-md text-sm text-muted">
           {audience === 'customer'
-            ? razorpayKeyId
+            ? razorpayKeyId && membershipsEnabled
               ? 'Plus is free. Pro and Premium are real paid memberships.'
               : "A preview of what's coming — nothing is charged today."
             : 'Built for salons, with no cost to get started.'}
@@ -185,10 +189,11 @@ export default function PricingSection() {
           const paidTier = PAID_TIER_BY_NAME[tier.name];
           const isCurrentPlan = paidTier && membership?.tier === paidTier;
           const isBusy = checkoutBusyTier === tier.name;
-          // Pro/Premium now go through real Razorpay checkout once
-          // configured — the static "nothing is charged today" copy no
-          // longer applies then.
-          const note = paidTier && razorpayKeyId ? 'Real checkout via Razorpay — this will charge you.' : tier.note;
+          // Pro/Premium go through real Razorpay checkout once configured
+          // AND enabled — paused for now (founder decision, 2026-11-29), so
+          // the static "nothing is charged today" copy still applies.
+          const note =
+            paidTier && razorpayKeyId && membershipsEnabled ? 'Real checkout via Razorpay — this will charge you.' : tier.note;
           return (
             <div
               key={tier.name}

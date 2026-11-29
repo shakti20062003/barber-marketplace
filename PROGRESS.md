@@ -1461,3 +1461,41 @@ Found two separate issues:
    double check the Razorpay Dashboard webhook URL/secret/event if nothing
    shows up at all. Not something I can configure myself (Razorpay
    dashboard access).
+
+## 2026-11-29 — "Pay at home" wording, "Pay now" for pay-at-shop, pause memberships
+
+Follow-up founder asks after the payment-visibility fix above:
+
+1. **"Pay at home" instead of "pay at shop" for home visits.** The payment
+   picker on the booking page and the paid/pending labels on `/account` and
+   `/owner/bookings` all hardcoded "pay at shop" even for home-visit
+   bookings. Fixed: all three now branch on `serviceLocationType`/
+   `homeVisit` and say "Pay at home" for home visits.
+2. **"Pay now" button on an already-booked pay-at-shop booking.** New
+   `POST /bookings/:id/pay` (`BookingsService.payNow`) lets a customer
+   switch an existing cash booking to online payment — creates a fresh
+   Razorpay order for the booking's `Payment` row, flips `provider` to
+   `'razorpay'`, and the existing webhook confirms it the same way a fresh
+   `PAY_NOW` booking would. `/account`'s `BookingCard` shows a "Pay now"
+   button next to the payment line on any upcoming, unpaid, cash booking,
+   reusing the booking page's Razorpay Checkout + status-poll pattern.
+3. **Pause memberships (both customer and owner sides), keep booking
+   payments live.** Founder: "pause this for now, we'll enable it later."
+   Added `MEMBERSHIPS_ENABLED` (deliberately not in `env.schema.ts` — reads
+   straight from `process.env`, confirmed how `@nestjs/config`'s
+   `ConfigService.get` falls back to raw `process.env` for a key the zod
+   schema doesn't list, by reading `validated-env.util.js`/
+   `property-path.util.js` in `node_modules`, not just assuming); must be
+   exactly `'true'` or `POST /memberships/checkout` 503s regardless of
+   Razorpay being configured. `GET /payments/config` now also returns
+   `membershipsEnabled`; `PricingSection.tsx` shows the static "Launching
+   soon" copy and never attempts checkout when it's false, same as before
+   Razorpay was ever wired up. Booking `PAY_NOW`/"Pay now" are untouched —
+   gated only by `RAZORPAY_KEY_ID`/`SECRET` as before.
+
+Verified with `tsc --noEmit`, `oxlint` (backend) and `eslint` (frontend) —
+all clean. No Docker/live DB this session, so not boot- or
+browser-verified; `ConfigService` DI for the new `MembershipsService`
+constructor param is a very common pattern elsewhere in this codebase
+(`PaymentsService` already does the same), so low risk, but worth a real
+click-through on the founder's phone before fully trusting it.

@@ -36,6 +36,13 @@ export class BookingsController {
     return this.bookings.findStatus(user.id, id);
   }
 
+  @Post(':id/pay')
+  @Roles('CUSTOMER')
+  @RateLimit({ name: 'booking-pay-now', limit: 10, windowSeconds: 3600, by: 'user' })
+  payNow(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.bookings.payNow(user.id, id);
+  }
+
   @Post()
   @Roles('CUSTOMER')
   @RateLimit({ name: 'booking-create', limit: 10, windowSeconds: 3600, by: 'user' })
