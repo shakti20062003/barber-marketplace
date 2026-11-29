@@ -702,7 +702,7 @@ Frontend conventions:
 | `GET /admin/styles` · `POST /admin/styles` · `PATCH /admin/styles/:id` | admin | Manage styles (`imageUrl`, `active`, `faceShapeFit`, …) |
 | `POST /bookings` | customer | Create `{businessId, serviceId, staffId?, slotStart, paymentMethod:'PAY_AT_SHOP'\|'PAY_NOW', serviceLocationType?:'IN_SALON'\|'HOME_SERVICE', addressId?}` → returns `otp`. `staffId` is still accepted by the API for any location type, but the web client only ever sends it for `HOME_SERVICE` (added 2026-11-28: picking a specific barber for an in-salon booking was removed from the UI — it let a stale availability snapshot route two customers to the same named stylist while another was free; omitting `staffId` lets `findAnyAvailableStaff()` decide live at creation time). Home visit requires an owned `addressId` and (if `staffId` given) a `homeServiceCapable` stylist; owner is pushed the barber + address. For `PAY_NOW`, `payment` in the response includes `razorpayOrderId`/`razorpayKeyId` (added 2026-11-29; `PAY_NOW` 400s if Razorpay isn't configured yet) |
 | `GET /bookings/:id/status` | customer (owner of the booking) | `{status, paymentStatus}` — lightweight poll target after a Razorpay Checkout success, while the webhook confirms asynchronously (added 2026-11-29) |
-| `GET /bookings/me` | customer | My bookings (with `confirmationCode`, `addOns`, `totalAmount`, `review {rating, text}` once reviewed) |
+| `GET /bookings/me` | customer | My bookings (with `confirmationCode`, `addOns`, `totalAmount`, `review {rating, text}` once reviewed, and — added 2026-11-29 — `paymentProvider:'razorpay'\|'cash'`/`paymentStatus` so the UI can show paid-online vs pay-at-salon vs still-pending) |
 | `POST /bookings/:id/add-services` | customer | `{serviceIds[]}` |
 | `POST /bookings/:id/reschedule` | customer | `{slotStart, staffId?}` (before the start time only; alerts the owner) |
 | `POST /bookings/:id/cancel` | customer / owner | `{reason?}` |
@@ -714,7 +714,7 @@ Frontend conventions:
 | `GET/POST /owner/businesses` | owner | List / create my salon |
 | `GET/PATCH /owner/businesses/:id` | owner | Full detail (any status) / update (incl. `lat`, `lng`, `address`, `workingHours`, `lastBookingCutoffMinutes`) |
 | `GET /owner/businesses/:id/dashboard` | owner | Today's bookings (+ `lateNoShowCandidate`), revenue, cancellations |
-| `GET /owner/businesses/:id/bookings?page=&limit=` | owner | Full booking history, every status/time, paginated — added 2026-11-28, distinct from `dashboard` above |
+| `GET /owner/businesses/:id/bookings?page=&limit=` | owner | Full booking history, every status/time, paginated — added 2026-11-28, distinct from `dashboard` above; also returns `paymentProvider`/`paymentStatus` per booking (added 2026-11-29) |
 | `POST /owner/businesses/:id/services` · `PATCH …/services/:serviceId` | owner | Services (incl. `imageUrl`, `active`) |
 | `POST /owner/businesses/:id/staff` · `PATCH …/staff/:staffId` | owner | Staff (`PATCH` also accepts `active` — soft delete/restore, added 2026-11-28) |
 | `POST .../staff/:staffId/verify` | owner | `{photoUrl, consentAccepted: true}` — owner confirms barber identity; staff unbookable until this (added 2026-11-28) |
@@ -732,7 +732,7 @@ Frontend conventions:
 | `GET /push/public-key` | 🔓 | VAPID public key for subscribing |
 | `POST /push/subscribe` · `/push/unsubscribe` · `/push/status` · `/push/test` | any | Web-push device management + test notification |
 | `GET /payments/config` | 🔓 | `{keyId: string \| null}` — Razorpay publishable key only, never the secret; `null` = not configured yet (added 2026-11-29) |
-| `POST /webhooks/razorpay` | 🔓 (signature-checked) | Payment webhook — confirms a booking `Payment` or, since 2026-11-29, a `MembershipPurchase` by `providerOrderId` |
+| `POST /webhooks/razorpay` | 🔓 (signature-checked) | Payment webhook — confirms a booking `Payment` or, since 2026-11-29, a `MembershipPurchase` by `providerOrderId`. **The only thing that ever flips a `PAY_NOW` booking/membership to `PAID`/`CONFIRMED`** — if this never fires (wrong dashboard webhook URL, missing/mismatched `RAZORPAY_WEBHOOK_SECRET`), payments stay stuck as created/pending forever even though the customer was actually charged. Logs every event received, signature mismatches, and order ids that matched neither a `Payment` nor a `MembershipPurchase` (added 2026-11-29) — check Render logs for these first when a founder reports "paid but still pending". |
 | `POST /memberships/checkout` | customer | `{tier:'PRO'\|'PREMIUM'}` → `{purchaseId, razorpayOrderId, razorpayKeyId, amount}`. 503 if Razorpay isn't configured (added 2026-11-29) |
 | `GET /memberships/me` | customer | `{tier, expiresAt} \| null` — current paid membership, if any (added 2026-11-29) |
 | `GET /health` | 🔓 | Health check |

@@ -92,6 +92,15 @@ export default function OwnerBookingHistoryPage() {
                 {b.travelFeeAmount != null && (
                   <p className="text-[10px] text-muted">incl. ₹{b.travelFeeAmount} travel</p>
                 )}
+                <p className="text-[10px] text-muted">
+                  {b.paymentProvider === 'razorpay'
+                    ? b.paymentStatus === 'PAID'
+                      ? '✓ Paid online'
+                      : '⏳ Online — pending'
+                    : b.paymentStatus === 'PAID'
+                      ? '✓ Paid at salon'
+                      : 'Pay at salon'}
+                </p>
               </div>
             </div>
           </div>

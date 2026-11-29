@@ -33,7 +33,13 @@ export class PaymentsService {
     const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
     const expectedBuf = Buffer.from(expected);
     const signatureBuf = Buffer.from(signature);
-    return expectedBuf.length === signatureBuf.length && timingSafeEqual(expectedBuf, signatureBuf);
+    const valid = expectedBuf.length === signatureBuf.length && timingSafeEqual(expectedBuf, signatureBuf);
+    if (!valid) {
+      this.logger.warn(
+        'Razorpay webhook signature mismatch — RAZORPAY_WEBHOOK_SECRET on this server likely does not match the secret set for the webhook in the Razorpay dashboard',
+      );
+    }
+    return valid;
   }
 
   async handleRazorpayWebhook(rawBody: Buffer, signature: string) {
@@ -42,6 +48,7 @@ export class PaymentsService {
     }
 
     const event = JSON.parse(rawBody.toString('utf8'));
+    this.logger.log(`Razorpay webhook received: event=${event.event}`);
 
     // Expected flow per §7.3: payment.captured -> mark Payment PAID +
     // Booking CONFIRMED. A providerOrderId is used for exactly one of a
@@ -49,7 +56,10 @@ export class PaymentsService {
     // booking path first (the more common case), then membership.
     if (event.event === 'payment.captured') {
       const providerOrderId = event.payload?.payment?.entity?.order_id;
-      if (!providerOrderId) return { ok: true };
+      if (!providerOrderId) {
+        this.logger.warn('payment.captured webhook had no payload.payment.entity.order_id — ignoring');
+        return { ok: true };
+      }
 
       const payment = await this.prisma.payment.findFirst({ where: { providerOrderId } });
       if (payment) {
@@ -57,6 +67,7 @@ export class PaymentsService {
           this.prisma.payment.update({ where: { id: payment.id }, data: { status: 'PAID' } }),
           this.prisma.booking.update({ where: { id: payment.bookingId }, data: { status: 'CONFIRMED' } }),
         ]);
+        this.logger.log(`Booking ${payment.bookingId} confirmed via webhook (order ${providerOrderId})`);
         // TODO: enqueue confirmation notification (job queue not wired yet).
         return { ok: true };
       }
@@ -72,7 +83,16 @@ export class PaymentsService {
             update: { membershipTier: membershipPurchase.tier, membershipExpiresAt: expiresAt },
           }),
         ]);
+        this.logger.log(`Membership ${membershipPurchase.tier} activated for user ${membershipPurchase.userId} via webhook (order ${providerOrderId})`);
+        return { ok: true };
       }
+
+      // Neither a Payment nor a MembershipPurchase matched this order id —
+      // most likely this webhook was never reaching us before now (wrong
+      // dashboard URL, or RAZORPAY_WEBHOOK_SECRET not set), so there's
+      // nothing previously created to confirm. Log it so it shows up in
+      // Render logs instead of silently vanishing.
+      this.logger.warn(`payment.captured webhook for order ${providerOrderId} matched no Payment or MembershipPurchase row`);
     }
 
     return { ok: true };

@@ -1408,3 +1408,56 @@ feedback on pricing.
 Still to do from this conversation: draft a privacy policy (flagged, not
 written yet — needs lawyer review before publishing, especially under
 India's DPDP Act); walk through buying a domain and adding it to Render.
+
+(Note: this log wasn't updated for the work actually shipped between
+2026-11-23 and 2026-11-29 — see the commit history for that period:
+OSM unclaimed-listing import, home-visit booking of a specific barber +
+fare breakdown, barber identity verification, admin console drill-downs,
+and real Razorpay online payment for bookings + Plus/Pro/Premium
+checkout. Resuming dated entries below.)
+
+## 2026-11-29 — Founder report: online payments stuck "pending", memberships not activating
+
+Founder reported, after actually paying via Razorpay Checkout: the booking
+still shows pending in "My bookings", paid online bookings never show as
+paid vs. pay-at-salon, and a paid Plus/Pro/Premium membership purchase
+never shows the account (or the owner-side pricing view) as a member.
+
+Found two separate issues:
+
+1. **Real gap**: `GET /bookings/me` (`findForCustomer`) and
+   `GET /owner/businesses/:id/bookings` (`findForOwner`) in
+   `bookings.service.ts` only ever selected `payment: { amount: true }` —
+   the `Payment.provider` ('razorpay' vs 'cash') and `Payment.status`
+   (CREATED/PENDING/PAID/...) were never returned, so neither the
+   customer's "My bookings" list nor the owner's booking history could ever
+   show whether a booking was paid online, paid at the salon, or still
+   awaiting online payment confirmation — regardless of whether the webhook
+   below was working. Fixed: both now select and return `paymentProvider`/
+   `paymentStatus`; `/account` (`BookingCard`) and `/owner/bookings` now
+   show "✓ Paid online" / "⏳ Online payment pending confirmation" / "Pay at
+   salon". Verified with `tsc --noEmit` (backend + frontend) and
+   `oxlint` — no Docker/live DB available this session to click through in
+   a browser, so this is type/lint-verified only, not browser-verified; the
+   founder should check their own live "My bookings" screen next.
+
+2. **Likely infra gap, not a code bug**: a booking staying `PENDING` forever
+   after a successful Razorpay payment, and a `MembershipPurchase` never
+   flipping to `PAID`, both only ever happen via the `payment.captured`
+   webhook (`payments.service.ts`'s `handleRazorpayWebhook`) — nothing else
+   in the app marks either as paid. That webhook has to be registered
+   *separately* in the Razorpay Dashboard (Settings → Webhooks) pointing at
+   `<backend-url>/api/webhooks/razorpay` with the `payment.captured` event
+   checked, using a secret that matches `RAZORPAY_WEBHOOK_SECRET` on
+   Render — this is a manual dashboard step, distinct from adding
+   `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` to Render, and was already
+   documented in `docs/DEVELOPER-GUIDE.md`'s env var table but easy to miss
+   since it's not a Render env var at all. Added logging in
+   `payments.service.ts` (webhook event received, signature mismatch,
+   booking/membership confirmed, or "matched no Payment/MembershipPurchase
+   row") so this is visible in Render's logs next time instead of silently
+   doing nothing — ask the founder to check Render logs for
+   "Razorpay webhook" lines next time they test a real payment, and to
+   double check the Razorpay Dashboard webhook URL/secret/event if nothing
+   shows up at all. Not something I can configure myself (Razorpay
+   dashboard access).

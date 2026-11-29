@@ -323,6 +323,30 @@ actually resolves through the workspace symlink.
     free Razorpay account and test-mode keys themselves (never done on
     their behalf) and add them in the Render dashboard — the feature turns
     on with no further code changes once set.
+  - **Payment status/method weren't shown anywhere** (fixed 2026-11-29,
+    founder-reported: "paid online but still shows pending", membership
+    never shows as active): `findForCustomer`/`GET /bookings/me` and
+    `findForOwner`/`GET /owner/businesses/:id/bookings`
+    (`bookings.service.ts`) only ever selected `payment: { amount: true }`
+    — `Payment.provider` ('razorpay'/'cash') and `Payment.status`
+    (CREATED/PENDING/PAID/...) were never returned to either the customer's
+    "My bookings" or the owner's booking history, so there was no way to
+    show "paid online" vs "pay at salon" vs "payment still pending" at all,
+    independent of whether the webhook below ever ran. Both now also select
+    and return `paymentProvider`/`paymentStatus`; `/account` and
+    `/owner/bookings` show a line for it. **The actual confirm-to-PAID step
+    only ever happens via the `payment.captured` webhook** — a booking
+    stuck on `PENDING`/status `CREATED` after a real successful payment (or
+    a `MembershipPurchase` never flipping to `PAID`) almost always means
+    that webhook never reached the backend, which is a Razorpay *Dashboard*
+    configuration step (Settings → Webhooks → URL
+    `<backend-url>/api/webhooks/razorpay`, event `payment.captured`, secret
+    matching `RAZORPAY_WEBHOOK_SECRET`) — separate from adding
+    `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` to Render and easy to miss.
+    `payments.service.ts` now logs the webhook event received, a signature
+    mismatch, a confirmed booking/membership, or an order id that matched
+    neither table — check Render's logs for these lines first when
+    diagnosing a "stuck pending" report before assuming it's a code bug.
   - **Pre-visit reminder push** (added 2026-11-22, FR-10.1: T-24h, T-1h —
     "your appointment is coming up", like a calendar reminder):
     `BookingRemindersService` (`modules/bookings/booking-reminders.service.ts`)

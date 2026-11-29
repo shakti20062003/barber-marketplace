@@ -384,7 +384,7 @@ export class BookingsService {
         service: { select: { id: true, name: true, price: true, durationMinutes: true } },
         staff: { select: { name: true } },
         review: { select: { id: true, rating: true, text: true } },
-        payment: { select: { amount: true } },
+        payment: { select: { amount: true, provider: true, status: true } },
         addOns: { include: { service: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
         address: { select: { formattedAddress: true } },
       },
@@ -414,6 +414,13 @@ export class BookingsService {
       })),
       travelFeeAmount: b.travelFeeAmount,
       totalAmount: b.payment?.amount ?? b.service.price,
+      // 'razorpay' = paid online (via Checkout/webhook), 'cash' = pay at the
+      // salon. Status is the Payment row's own lifecycle (CREATED/PENDING
+      // until the webhook confirms an online payment; cash flips to PAID
+      // when the visit is marked complete) — this is the only place the
+      // customer can see whether their online payment actually went through.
+      paymentProvider: b.payment?.provider ?? null,
+      paymentStatus: b.payment?.status ?? null,
       staff: b.staff ? { name: b.staff.name } : null,
       hasReview: b.review != null,
       review: b.review ? { rating: b.review.rating, text: b.review.text } : null,
@@ -462,7 +469,7 @@ export class BookingsService {
           service: { select: { name: true, price: true } },
           customer: { select: { name: true } },
           staff: { select: { name: true } },
-          payment: { select: { amount: true } },
+          payment: { select: { amount: true, provider: true, status: true } },
           address: { select: { formattedAddress: true } },
         },
       }),
@@ -480,6 +487,8 @@ export class BookingsService {
         customer: { name: b.customer.name },
         staff: b.staff ? { name: b.staff.name } : null,
         totalAmount: b.payment?.amount ?? b.service.price,
+        paymentProvider: b.payment?.provider ?? null,
+        paymentStatus: b.payment?.status ?? null,
         travelFeeAmount: b.travelFeeAmount,
         address: b.address?.formattedAddress ?? null,
         createdAt: b.createdAt,

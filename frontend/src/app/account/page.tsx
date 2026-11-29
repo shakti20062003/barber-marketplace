@@ -286,6 +286,20 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
             </p>
           </div>
 
+          <p className="mt-2 text-xs">
+            {booking.paymentProvider === 'razorpay' ? (
+              booking.paymentStatus === 'PAID' ? (
+                <span className="font-medium text-emerald-700">✓ Paid online</span>
+              ) : (
+                <span className="font-medium text-amber-700">⏳ Online payment pending confirmation</span>
+              )
+            ) : (
+              <span className="text-muted">
+                Pay at salon{booking.paymentStatus === 'PAID' ? ' · ✓ Paid' : ''}
+              </span>
+            )}
+          </p>
+
           {isUpcoming && (
             <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800">
               ⏰ Please reach on time. Your slot is held for 10 minutes after the start time.

@@ -289,6 +289,11 @@ export interface MyBooking {
   addOns: { id: string; name: string; price: number; durationMinutes: number }[];
   travelFeeAmount: number | null;
   totalAmount: number;
+  // 'razorpay' = paid online, 'cash' = pay at the salon. Status is the
+  // Payment row's own lifecycle — CREATED/PENDING for an online payment
+  // means the Razorpay webhook hasn't confirmed it yet.
+  paymentProvider: 'razorpay' | 'cash' | null;
+  paymentStatus: 'CREATED' | 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | null;
   staff: { name: string } | null;
   hasReview: boolean;
   review: { rating: number; text: string | null } | null;
@@ -306,6 +311,8 @@ export interface OwnerBookingHistoryItem {
   customer: { name: string };
   staff: { name: string } | null;
   totalAmount: number;
+  paymentProvider: 'razorpay' | 'cash' | null;
+  paymentStatus: 'CREATED' | 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | null;
   travelFeeAmount: number | null;
   address: string | null;
   createdAt: string;
