@@ -1499,3 +1499,11 @@ browser-verified; `ConfigService` DI for the new `MembershipsService`
 constructor param is a very common pattern elsewhere in this codebase
 (`PaymentsService` already does the same), so low risk, but worth a real
 click-through on the founder's phone before fully trusting it.
+
+Founder checked the live site right after this deployed and reported the
+"Simple pricing for you" section was still visible — disabling checkout
+wasn't the same as pausing the feature from the customer's point of view.
+Fixed: `PricingSection.tsx` now returns `null` outright (renders nothing)
+while `membershipsEnabled` is false, for both audiences, instead of
+rendering the section with a disabled/"launching soon" state. Same
+verification level as above (type-check + lint only, no browser).

@@ -371,12 +371,14 @@ actually resolves through the workspace symlink.
     pattern) must be the literal string `'true'` or `POST
     /memberships/checkout` 503s (`memberships.service.ts`) regardless of
     Razorpay being configured. `GET /payments/config` now also returns
-    `membershipsEnabled`; `PricingSection.tsx` treats "configured but not
-    enabled" exactly like "not configured" — static "Launching soon" copy,
-    no checkout attempt — for **both** audiences (customer Pro/Premium and
-    the owner tiers, though the owner tiers never called checkout anyway
-    since `razorpayKeyId` was never fetched for that audience). Re-enable
-    by setting `MEMBERSHIPS_ENABLED=true` in Render — no code change needed.
+    `membershipsEnabled`; `PricingSection.tsx` **renders nothing at all**
+    while it's false (not just a disabled checkout button — the founder
+    could still see the "Simple pricing for you" section itself at first,
+    which wasn't enough) — `if (!membershipsEnabled) return null;` right
+    before its JSX, for **both** audiences (customer Pro/Premium and the
+    owner tiers, though the owner tiers never called checkout anyway since
+    `razorpayKeyId` was never fetched for that audience). Re-enable by
+    setting `MEMBERSHIPS_ENABLED=true` in Render — no code change needed.
   - **Pre-visit reminder push** (added 2026-11-22, FR-10.1: T-24h, T-1h —
     "your appointment is coming up", like a calendar reminder):
     `BookingRemindersService` (`modules/bookings/booking-reminders.service.ts`)
