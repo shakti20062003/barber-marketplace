@@ -295,7 +295,8 @@ function BookingCard({ booking, onChange }: { booking: MyBooking; onChange: () =
               )
             ) : (
               <span className="text-muted">
-                Pay at salon{booking.paymentStatus === 'PAID' ? ' · ✓ Paid' : ''}
+                {booking.serviceLocationType === 'HOME_SERVICE' ? 'Pay at home' : 'Pay at salon'}
+                {booking.paymentStatus === 'PAID' ? ' · ✓ Paid' : ''}
               </span>
             )}
           </p>

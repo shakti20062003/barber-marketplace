@@ -98,8 +98,8 @@ export default function OwnerBookingHistoryPage() {
                       ? '✓ Paid online'
                       : '⏳ Online — pending'
                     : b.paymentStatus === 'PAID'
-                      ? '✓ Paid at salon'
-                      : 'Pay at salon'}
+                      ? `✓ Paid at ${b.serviceLocationType === 'HOME_SERVICE' ? 'home' : 'salon'}`
+                      : `Pay at ${b.serviceLocationType === 'HOME_SERVICE' ? 'home' : 'salon'}`}
                 </p>
               </div>
             </div>

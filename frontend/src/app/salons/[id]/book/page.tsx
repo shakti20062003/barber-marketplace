@@ -392,7 +392,7 @@ export default function BookPage() {
               paymentMethod === 'PAY_AT_SHOP' ? 'border-brand bg-brand-tint text-brand-dark' : 'border-border bg-surface'
             }`}
           >
-            Pay at shop
+            {homeVisit ? 'Pay at home' : 'Pay at shop'}
           </button>
           {razorpayKeyId ? (
             <button
